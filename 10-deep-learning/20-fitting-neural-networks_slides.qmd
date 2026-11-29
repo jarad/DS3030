@@ -1,0 +1,811 @@
+---
+title: "Fitting Neural Networks"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.square-tabs img { max-height: 460px; }
+        .reveal .panel-tabset .tab-content.tall-tabs img { max-height: 560px; }
+        .reveal .panel-tabset .tab-content.mid-tabs img { max-height: 520px; }
+        .reveal .panel-tabset .tab-content.fig-tabs img { max-height: 540px; }
+        .reveal .panel-tabset .tab-content.wide-tabs img { max-height: 500px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal .columns .panel-tabset .tab-content img { max-width: 100%; height: auto; max-height: 400px; }
+        .reveal .columns pre { margin: 0; }
+        .reveal .columns pre code { max-height: none; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-small pre { font-size: 0.42em; }
+        .reveal .code-med pre { font-size: 0.5em; }
+        .reveal .code-small pre code, .reveal .code-med pre code { max-height: none !important; }
+        .reveal .code-wrap pre, .reveal .code-wrap pre code { white-space: pre-wrap; }
+        .reveal .auto-table table { width: auto; margin: 0 auto; }
+        .reveal .auto-table table col { width: auto !important; }
+        .reveal .auto-table th:first-child, .reveal .auto-table td:first-child { white-space: nowrap; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 10-deep-learning/20-fitting-neural-networks.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Cell segmentation
+- Fitting problem
+  - No closed form
+  - Non-convex loss
+  - Local minima
+- Loss
+  - Two classes
+  - Quantitative response
+- Gradient descent
+  - Update rule
+  - Implementation
+  - Learning rate
+:::
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Backpropagation
+  - Forward pass
+  - Output layer
+  - Hidden layer
+  - Flat regions
+  - Numerical check
+- Stochastic gradient descent
+  - Mini-batch gradient
+  - Paths
+- Regularization
+  - Weight decay
+  - Early stopping
+- Tuning
+  - Cross-validation
+  - Test error
+:::
+:::
+
+::: notes
+Distilled from the chapter's six learning objectives: why the weights of a network are estimated by an iterative algorithm, from the shape of the loss (no closed-form minimizer, not convex, several local minima and flat regions), and why fits use several random starts; the per-observation loss, the log loss for two classes and the squared residual for a quantitative response, and the gradient descent update with a learning rate that is too small or too large; the gradient of the log loss of a single-layer network by backpropagation, its output-layer part as the logistic regression gradient with the activations as features, and its check against a numerical gradient; batch, mini-batch and stochastic gradient descent, and the epoch; weight decay as the ridge penalty on the weights, its gradient, and early stopping as regularization; and tuning the number of hidden units K and the weight decay lambda by 10-fold cross-validation and evaluating the tuned network against logistic regression by test error rate and test log loss. The agenda is in the order of the deck, which follows the chapter, and names every part and subsection the deck spends slides on. The four optional slides sit in subsections that keep a core slide (Two classes, Local minima, Mini-batch gradient), so no agenda line is skipped when one is dropped. The collapsed Code callouts and the Beyond this course callouts (BFGS and momentum, dropout) are not in the deck; the chapter's open chunks that are not slides are listed in the outline.
+
+This is the second of five lectures on neural networks, and it is examined on the final. The previous lecture fit single-layer networks with nnet() and left the minimization of the loss to it; this lecture opens that minimization: why it needs an algorithm, gradient descent and the gradient it follows, computed by backpropagation, and the penalties and stopping rules that keep a flexible network from overfitting. The reading is ISLR2 Section 10.7.
+
+Timing: one 50-minute period on Wed 2026-12-02. The core slides, the agenda and 31 content slides, come to 45.0 minutes, of which the backpropagation part (Forward pass to Numerical check) takes 14 minutes. The four optional slides add 5.0 minutes, 50.0 in all. They are in the drop order, the first to drop first: Mini-batch gradient descent: code (1.5 minutes), Two classes: plot (1.5), Local minima: null start (1) and Local minima: several starts (1). Teach the core in the order of the deck and add the optional slides only if time is left (the core leaves 5 minutes of slack, which the four optional slides would fill exactly); each affected core slide's notes say what to say if the optional slide is dropped. The next lecture, multilayer neural networks, stacks hidden layers and extends the output to more than two classes.
+:::
+
+# Cell segmentation
+
+::: notes
+Question: as in the previous lecture, can two measurements of a cell's outline tell whether imaging software segmented the cell well, and now, how are the weights of a network that answers it estimated? The data are the cells of the previous lecture, modeldata::cells, with the study's own training cells and test cells. The inputs are x_1 and x_2, the base-10 logarithms of a cell's ellipsoid volume and of its channel 2 total intensity, standardized with the training cells' means and standard deviations. A cell is coded y_i = 1 when it is well segmented (WS) and y_i = 0 when it is poorly segmented (PS).
+:::
+
+## Cell segmentation: plot
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/cell-figure-1.png){height=560}
+
+::: notes
+The 1,009 training cells are the points; the well-segmented cells (triangles) sit in a band of high intensity that a line cannot follow, and the previous lecture's network with K = 3 hidden units enclosed the band. That fit, nnet(class ~ x1 + x2, data = train, size = 3, maxit = 2000, trace = FALSE) from the seed 20261120, has minimized negative log-likelihood fit$value, and divided by n = 1,009 it is the training log loss, 0.456. Everything in this lecture is about how nnet() got there. The dashed lines in the later figures are this 0.456.
+:::
+
+# Fitting problem
+
+::: notes
+The data are the training cells of the first figure, and the network is the K = 3 fit to them. This part says why the minimization needs an algorithm: no closed form, a loss that is not convex, and local minima.
+:::
+
+## No closed form
+
+::: {style="font-size: 0.7em"}
+$\theta$ — all the weights ($K$ hidden units, $p$ inputs: 13 for $K = 3$, $p = 2$); $\widehat\theta$ minimizes the loss
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Least squares, ridge regression: linear equations, solved in closed form
+- Logistic regression: nonlinear equations, no closed form; the loss is convex, so iteration finds the minimum
+- Network: nonlinear equations; the loss is not convex, so a solution need not be the minimum
+:::
+
+::: notes
+Collect all of a network's weights, the w_kj and the beta_k, into one vector theta; with K = 3 hidden units (K counts hidden units here, as in the previous lecture, not classes or neighbors) and p = 2 inputs it has K(p + 2) + 1 = 13 entries. The estimates theta-hat minimize the loss, the negative log-likelihood for two classes. Least squares and ridge regression set the gradient of their loss to zero and get linear equations, solved in closed form. Logistic regression gets equations that are nonlinear in beta, with no closed-form solution, but its loss is convex, so glm() solves them by iteration and any solution is the minimum. A network's equations are nonlinear too, because every p(x_i) depends on the hidden weights through the activation function g, and, unlike logistic regression's, its loss is not convex, so a solution of the equations need not be the minimum.
+:::
+
+## Non-convex loss
+
+::: {.panel-tabset .wide-tabs}
+
+### One weight
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/one-weight-figure-1.png)
+
+### Swapped hidden units
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/segment-figure-1.png)
+
+:::
+
+::: notes
+The tabs show the training log loss of the K = 3 network along two lines through its estimates theta-hat; the dashed line is the training log loss at the estimates, 0.456, and the dotted lines mark the estimates. One weight changes only hidden unit 2's intercept w_20, holding the other weights at their estimates. Far below its estimate, w_20 turns hidden unit 2 off for every training cell, and the loss levels off at 0.739; far above, the unit is on for every cell, and the loss levels off at 1.664. A convex function of one variable that is bounded on the whole line is constant, and this one is bounded but not constant, so the loss is not convex. Swapped hidden units moves along the segment from theta-hat to theta-hat-prime, the same network with hidden units 1 and 2 swapped (their weights exchanged, and beta_1 and beta_2 exchanged); t is the fraction of the way. Swapping two hidden units changes nothing the network computes, so theta-hat-prime has the same loss as theta-hat. Between them the loss rises to 0.852 at t = 0.5. A convex function on a segment lies on or below the chord joining its ends, here the dashed line, so again the loss is not convex. Every minimum of a network with K hidden units, no two of them identical, has K! copies, one per order of the units, 6 for K = 3. The sigmoid adds more: since g(-z) = 1 - g(z), negating hidden unit k's weights and beta_k, and adding beta_k to beta_0, also leaves the network unchanged, which multiplies the count by 2^K.
+:::
+
+## Local minima
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/starts-figure-1.png){height=500}
+
+::: notes
+An algorithm that only moves downhill from a starting point stops wherever the loss stops decreasing, and with a non-convex loss that depends on the start. nnet() starts from random weights, drawn uniformly from -0.7 to 0.7. The figure shows the training log loss at which each of 20 starts stopped, for networks with K = 1, 3 and 10 hidden units; the dashed line is the training log loss of the null model, which gives every cell the proportion of well-segmented training cells as its probability. With K = 1, 19 of the 20 starts stopped at the same training log loss, 0.471, and 1 stopped at the null model's, 0.659. With K = 3 the starts stopped anywhere from 0.456 to 0.466, and with K = 10 from 0.421 to 0.439: different starts, different local minima, spread more widely as K grows. If Local minima: several starts is dropped, say: the remedy is several starts, keeping the fit with the smallest minimized loss, as the previous lecture's K sweep did (fit_best() in the chapter keeps the best of five). If Local minima: null start is dropped, say: the first K = 1 start is the one that stopped at the null model; its hidden unit's intercept, 21.05, is so large that the unit's activation is within 4.6 x 10^-7 of 1 for every training cell, so the unit is on everywhere; the output reads intercept -6.75 plus 6.21 for the unit that is always on, so every cell gets f-hat(x) = -0.53, the log odds of the proportion of well-segmented training cells, 0.370: the null model. The Backpropagation part shows why a start that reaches this point does not leave it.
+:::
+
+## Local minima: null start
+
+```r
+# One start of a network with one hidden unit.
+set.seed(seed)
+fit_null <- nnet(class ~ x1 + x2, data = train, size = 1, maxit = 2000,
+                 trace = FALSE)
+round(fit_null$wts, 2)
+```
+
+```
+[1] 21.05  0.22 -5.15 -6.75  6.21
+```
+
+::: notes
+The first K = 1 start is the one that stopped at the null model, and these are its estimates: the hidden unit's intercept, w-hat_10 = 21.05, then the unit's two weights 0.22 and -5.15, then the output's intercept beta-hat_0 = -6.75 and beta-hat_1 = 6.21 for the unit. The intercept is so large that the unit's activation is within 4.6 x 10^-7 of 1 for every training cell: the unit is on everywhere. The output then reads intercept first, beta-hat_0 = -6.75, plus beta-hat_1 = 6.21 for the unit that is always on, so every cell gets f-hat(x) = -0.53, the log odds of the proportion of well-segmented training cells, 0.370: the null model. The Backpropagation part shows why a start that reaches this point does not leave it. If this slide is dropped, say the sentences in the notes of Local minima.
+:::
+
+## Local minima: several starts
+
+```r
+# Several starts; keep the fit with the smallest minimized criterion.
+fit_best <- function(K, decay = 0, starts = 5, data = train) {
+  set.seed(seed)
+  fits <- lapply(seq_len(starts), function(s) {
+    nnet(class ~ x1 + x2, data = data, size = K, decay = decay,
+         maxit = 2000, trace = FALSE)
+  })
+  values <- sapply(fits, function(one) {
+    one$value
+  })
+  fits[[which.min(values)]]
+}
+```
+
+::: notes
+The remedy is several starts, keeping the fit with the smallest minimized loss, as the previous lecture's K sweep did. fit_best() sets the seed, fits the network from five different random starts with lapply(), takes the minimized criterion `value` of each, and returns the fit with the smallest. (The argument decay is the penalty of the Regularization part; it is 0 until then.) The chapter uses it for every network below. If this slide is dropped, say the sentences in the notes of Local minima.
+:::
+
+# Loss
+
+::: notes
+The data are the training cells of the first figure, with the probabilities of the K = 3 fit. This part defines the loss that gradient descent will minimize, for a two-class response and for a quantitative one.
+:::
+
+## Two classes
+
+::: {style="font-size: 0.8em"}
+$$
+L_i(\theta) = -\left\{y_i\log p(x_i) + (1 - y_i)\log\left[1 - p(x_i)
+\right]\right\},
+\qquad
+L(\theta) = \frac{1}{n}\sum_{i=1}^n L_i(\theta),
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\theta$ — all of the network's weights
+- $p(x_i)$ — probability that observation $i$ is in the class coded 1
+- $L_i(\theta)$ — minus the log of the probability given the observed class
+- $L(\theta)$ — mean over the $n$ training observations: the training log loss
+:::
+
+::: notes
+For a two-class response, the per-observation loss of observation i is the first display, and L is its mean over the n training observations. The theta is the vector of all of the network's weights; p(x_i) is the network's probability that observation i is in the class coded 1, a function of theta; L_i(theta) is -log p(x_i) when y_i = 1 and -log[1 - p(x_i)] when y_i = 0, minus the log of the probability the network gives the observed class; and L(theta) is the mean, the training log loss of the classification lecture, with two classes. The negative log-likelihood of the previous lecture is -l(theta) = nL(theta), the quantity nnet() minimizes and reports as value. Minimizing either gives the same theta-hat; this lecture works with the mean L, whose size does not grow with n. If Two classes: plot is dropped, say: a well-segmented cell costs -log p-hat(x_i), nothing when p-hat(x_i) = 1 and without bound as p-hat(x_i) goes to 0, and a poorly segmented cell is the mirror image; most training cells sit near the bottom of their curve, the median loss is 0.377, the largest, 4.11, is a WS cell given probability 0.016 of WS; a confident mistake costs far more than a hesitant one, and the training log loss, the mean of the points, is 0.456.
+:::
+
+## Two classes: plot
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/loss-figure-1.png){height=500}
+
+::: notes
+The figure draws L_i against p(x_i) for the two classes, and puts each training cell at its estimated probability p-hat(x_i) from the K = 3 fit. A well-segmented cell (solid curve) costs -log p-hat(x_i): nothing when p-hat(x_i) = 1, and without bound as p-hat(x_i) goes to 0. A poorly segmented cell (dashed curve) is the mirror image. Most training cells sit near the bottom of their curve, and the median loss is 0.377; the largest, 4.11, is a WS cell given probability 0.016 of WS. A confident mistake costs far more than a hesitant one, and the training log loss, the mean of the points, is 0.456. If this slide is dropped, say these sentences on Two classes.
+:::
+
+## Quantitative response
+
+::: {style="font-size: 0.8em"}
+$$
+L_i(\theta) = \left[y_i - f(x_i)\right]^2,
+\qquad
+nL(\theta) = \sum_{i=1}^n\left[y_i - f(x_i)\right]^2 = \text{RSS},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- RSS — the loss of least squares
+:::
+
+::: notes
+For a quantitative response the output is f(x) itself, and the per-observation loss is the squared residual, with f(x_i) a function of theta; n times the mean is the residual sum of squares, the loss of least squares. Everything below holds with this loss in place of the log loss; only the first step of backpropagation changes.
+:::
+
+# Gradient descent
+
+::: notes
+The data are the training cells of the first figure, as a model matrix X with a column of ones and the inputs x_1 and x_2, and a response vector y of 0s and 1s. The starting weights are the ones nnet() drew for the K = 3 fit: hidden units first, one row of (w_k0, w_k1, w_k2) per unit, then the output's (beta_0, ..., beta_3).
+:::
+
+## Update rule
+
+::: {style="font-size: 0.8em"}
+$$
+\theta^{(t+1)} = \theta^{(t)} - \eta\,\nabla L\left(\theta^{(t)}\right),
+\qquad t = 0, 1, 2, \ldots,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\theta^{(t)}$ — weights after $t$ steps; $\theta^{(0)}$ — starting weights
+- $\nabla L(\theta)$ — gradient of the loss: the partial derivatives $\partial L/\partial\theta_m$, one per weight
+- $\eta > 0$ — learning rate, the size of each step
+:::
+
+::: notes
+Gradient descent starts from theta^(0) and repeats the display. The gradient points in the direction in which L increases fastest, so minus the gradient is the direction of steepest descent. By a first-order Taylor expansion, L[theta - eta grad L(theta)] is approximately L(theta) - eta times the squared norm of grad L(theta), which is smaller than L(theta) for a small enough eta whenever grad L(theta) is not 0. The steps stop changing theta where grad L(theta) = 0: at the minimum, at a local minimum, or on a flat region such as the null-model start. The textbook writes rho for the learning rate; eta here is unrelated to the linear predictor eta_i of the generalized linear models lecture.
+:::
+
+## Implementation
+
+::: {.code-med}
+```r
+# Mean log loss of a network with weights W and beta. The log of the
+# probability of the observed class is log plogis(f) if y = 1 and
+# log plogis(-f) = log(1 - plogis(f)) if y = 0, computed on the log scale.
+log_loss <- function(W, beta, X, y) {
+  A <- plogis(X %*% t(W))
+  f <- drop(cbind(1, A) %*% beta)
+  -mean(plogis((2 * y - 1) * f, log.p = TRUE))
+}
+
+# Gradient descent: steps of size eta against the gradient.
+gradient_descent <- function(W, beta, X, y, eta, steps) {
+  loss <- numeric(steps)
+  for (t in seq_len(steps)) {
+    grad <- gradient(W, beta, X, y)
+    W <- W - eta * grad$W
+    beta <- beta - eta * grad$beta
+    loss[t] <- log_loss(W, beta, X, y)
+  }
+  list(W = W, beta = beta, loss = loss)
+}
+```
+:::
+
+::: notes
+Two short functions carry out the method. log_loss() computes L for hidden weights W, a K x (p + 1) matrix with one row per hidden unit, and output weights beta, of length K + 1; the log of the probability of the observed class is log plogis(f) if y = 1 and log plogis(-f) = log(1 - plogis(f)) if y = 0, computed on the log scale. gradient_descent() takes `steps` steps from the starting weights and records L after each. It calls gradient(), which returns the gradient in the same two blocks and is the next part's subject. The chapter runs it for 2,000 steps with learning rate 3 from the starting weights: the training log loss goes from 0.7015 to 0.4650, and the Learning rate figure follows the first 200 steps. The chunk is the chapter's, whole: the two functions share one chunk.
+:::
+
+## Learning rate
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/rate-figure-1.png)
+
+::: notes
+The figure shows the training log loss after each of the first 200 steps from the same starting weights, one panel per learning rate, on a log scale; the dashed line is the minimum nnet() found from the same start, 0.456. The starting weights have training log loss 0.702. Too small, eta = 0.3: the loss falls at every step, but slowly; after 200 steps it is 0.565 and still falling. About right, eta = 3: the loss falls at every step and reaches 0.484. Too large, eta = 30: the steps overshoot; the loss rises at 117 of the steps, reaching 6.14, and ends at 1.057. None of the three reaches the dashed line in 200 steps, and the about-right rate, run for 2,000 steps, is still at 0.465. nnet() does not use gradient descent: it uses the BFGS method of optim(), which uses the same gradient, computed the same way, but scales each step by an approximation to the curvature of the loss, and gets there in far fewer steps.
+:::
+
+# Backpropagation
+
+::: notes
+The data are the training cells and the weights are the starting weights of the previous part. Gradient descent needs the gradient, one partial derivative per weight, at every step. Backpropagation computes it with the chain rule: a forward pass, then the errors passed backward through the layers.
+:::
+
+## Forward pass
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+z_{ik} &= w_{k0} + \sum_{j=1}^p w_{kj}x_{ij}, \qquad
+&
+A_{ik} &= g(z_{ik}), \\
+f_i &= \beta_0 + \sum_{k=1}^K\beta_kA_{ik}, \qquad
+&
+\widehat p_i &= \frac{\exp(f_i)}{1 + \exp(f_i)},
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $z_{ik}$ — linear combination of hidden unit $k$, observation $i$
+- $A_{ik}$ — activation of hidden unit $k$, with $g$ the sigmoid
+- $f_i = f(x_i)$ — output, on the log-odds scale
+- $\widehat p_i = p(x_i)$ — probability of the class coded 1 at the current weights
+- $g\left(\mathbf{X}\mathbf{W}^\top\right)$ — $n \times K$ activations; $\mathbf{W}$ the $K \times (p + 1)$ hidden weights, $\mathbf{X}$ the model matrix
+:::
+
+::: notes
+For observation i the network computes, in order, the four displays (the chapter writes them on one line; the slide sets them in two rows with an aligned environment). The z_ik is the linear combination hidden unit k computes, the z of the previous lecture's activation-function figure, for observation i; A_ik is hidden unit k's activation for observation i, with g the sigmoid; f_i = f(x_i) is the output, on the log-odds scale; and p-hat_i = p(x_i) is the probability of the class coded 1 at the current weights. In matrices: with W the K x (p + 1) matrix of hidden weights, one row (w_k0, ..., w_kp) per unit, the n x K matrix of activations is g(X W^T), g applied to each entry. This forward pass is what log_loss() computes.
+:::
+
+## Output layer
+
+::: {style="font-size: 0.7em"}
+$\partial\widehat p_i/\partial f_i = \widehat p_i\left(1 - \widehat p_i\right)$, so
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+\frac{\partial L_i}{\partial f_i}
+&= \left(-\frac{y_i}{\widehat p_i} + \frac{1 - y_i}{1 - \widehat p_i}\right)
+\widehat p_i\left(1 - \widehat p_i\right) \\
+&= -y_i\left(1 - \widehat p_i\right) + \left(1 - y_i\right)\widehat p_i \\
+&= \widehat p_i - y_i = e_i,
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $e_i$ — output error of observation $i$: its estimated probability minus its response
+:::
+
+::: notes
+The chain rule through p-hat_i: since the derivative of p-hat_i with respect to f_i is p-hat_i (1 - p-hat_i), the display follows, and e_i is the output error of observation i, its estimated probability minus its response. (The chapter writes the display on one line; the slide breaks it before the second and third equals signs.) For a quantitative response, L_i = (y_i - f_i)^2 and the derivative of L_i with respect to f_i is 2(f_i - y_i); that is the output error, and every step below is unchanged.
+:::
+
+## Output layer: gradient
+
+::: {style="font-size: 0.7em"}
+$\partial f_i/\partial\beta_0 = 1$, $\ \partial f_i/\partial\beta_k = A_{ik}$, so
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\frac{\partial L}{\partial\beta_0} = \frac1n\sum_{i=1}^n e_i,
+\qquad
+\frac{\partial L}{\partial\beta_k} = \frac1n\sum_{i=1}^n e_iA_{ik}.
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Logistic regression's gradient: $\frac1n\sum_i\left(\widehat p_i - y_i\right)x_{ij}$
+- Here the same, with the activations $A_{ik}$ in place of the features $x_{ij}$
+:::
+
+::: notes
+Because f_i is linear in the output weights, the derivative of f_i with respect to beta_0 is 1 and with respect to beta_k is A_ik, so the gradient of L is the mean of e_i and of e_i A_ik. This is the gradient of logistic regression's log loss, the mean of (p-hat_i - y_i) x_ij, with the activations A_ik in place of the features x_ij: given the hidden units, the output layer is a logistic regression on them, as the previous lecture found. This is the learning objective's "show that its output-layer part is the logistic regression gradient".
+:::
+
+## Hidden layer
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+\frac{\partial L_i}{\partial w_{kj}}
+&= \frac{\partial L_i}{\partial f_i}\,
+\frac{\partial f_i}{\partial A_{ik}}\,
+\frac{\partial A_{ik}}{\partial z_{ik}}\,
+\frac{\partial z_{ik}}{\partial w_{kj}} \\
+&= e_i\,\beta_k\,g'(z_{ik})\,x_{ij} \\
+&= \delta_{ik}x_{ij},
+\qquad
+\delta_{ik} = e_i\,\beta_k\,g'(z_{ik}),
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $x_{i0} = 1$ — so $j = 0$ gives the intercept $w_{k0}$
+- $g'$ — derivative of the activation; sigmoid: $g'(z_{ik}) = A_{ik}(1 - A_{ik})$
+- $\delta_{ik}$ — hidden error of unit $k$ for observation $i$: the output error passed back through $\beta_k$ and $g'$
+:::
+
+::: notes
+A hidden weight w_kj reaches L_i only through z_ik, then A_ik, then f_i. The chain rule multiplies the derivative of each link, the display (the chapter writes it on one line; the slide breaks it before the second and third equals signs). With x_i0 = 1, j = 0 gives the intercept w_k0. The g' is the derivative of the activation; for the sigmoid, g'(z) = g(z)[1 - g(z)], so g'(z_ik) = A_ik (1 - A_ik). The delta_ik is the hidden error of unit k for observation i: the output error passed back through the weight beta_k and the slope g' of the unit's activation. (It is unrelated to the boosting lecture's depth delta, which carries no subscript.)
+:::
+
+## Hidden layer: gradient
+
+::: {style="font-size: 0.8em"}
+$$
+\frac{\partial L}{\partial w_{kj}} = \frac1n\sum_i\delta_{ik}x_{ij}
+$$
+:::
+
+::: {style="font-size: 0.7em"}
+Backpropagation:
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+1. Forward pass
+2. Output errors $e_i$
+3. Hidden errors $\delta_{ik}$, from the output errors
+4. Multiply each error by what feeds its layer
+:::
+
+::: notes
+The gradient is then the mean of delta_ik x_ij, the same form as the output layer's, error times input, one layer further back. That is all backpropagation is: compute the forward pass, then the output errors e_i, then the hidden errors delta_ik from them, and multiply each error by what feeds its layer.
+:::
+
+## Hidden layer: matrix form
+
+::: {style="font-size: 0.8em"}
+$$
+\nabla_\beta L = \frac1n\mathbf{A}^\top e,
+\qquad
+\nabla_{\mathbf{W}}L = \frac1n\boldsymbol{\Delta}^\top\mathbf{X},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\mathbf{A}$ — $n \times (K + 1)$ matrix of activations, with a column of ones
+- $e$ — $n$-vector of output errors
+- $\boldsymbol{\Delta}$ — $n \times K$ matrix of hidden errors
+- $\nabla_{\mathbf{W}}L$ — $K \times (p + 1)$ matrix, laid out like $\mathbf{W}$
+:::
+
+::: notes
+In matrices, with A the n x (K + 1) matrix of activations with a column of ones, e the n-vector of output errors, and Delta the n x K matrix of hidden errors, the gradient is the display, the second a K x (p + 1) matrix laid out like W. The cost is one forward pass and one backward pass, a small constant multiple of the cost of computing L itself, however many weights there are.
+:::
+
+## Hidden layer: code
+
+```r
+# The gradient of the mean log loss by backpropagation: the forward pass,
+# then the output errors e and the hidden errors delta.
+gradient <- function(W, beta, X, y) {
+  A <- plogis(X %*% t(W))
+  A1 <- cbind(1, A)
+  p_hat <- plogis(drop(A1 %*% beta))
+  e <- p_hat - y
+  delta <- outer(e, beta[-1]) * A * (1 - A)
+  list(W = crossprod(delta, X) / nrow(X),
+       beta = drop(crossprod(A1, e)) / nrow(X))
+}
+```
+
+::: notes
+gradient() is the forward pass followed by these two matrix products. In the code, A holds the activations, A1 the activations with a column of ones, e the output errors, and delta the hidden errors; the list returned has the gradient with respect to W in the first block and with respect to beta in the second, the same two blocks gradient_descent() uses.
+:::
+
+## Flat regions
+
+::: {.incremental style="font-size: 0.7em"}
+- Null-model start: the one hidden unit is on for every training cell
+- $g'(z_{i1}) = A_{i1}(1 - A_{i1})$ is at most $4.6 \times 10^{-7}$: every $\delta_{i1}$ nearly 0
+- Largest entry of $\nabla L$ there: $2.8 \times 10^{-8}$, against 0.126 at the starting weights
+- Saturated unit — activation flat at 0 or 1 over the data: stops learning
+:::
+
+::: notes
+The hidden error explains the null-model start of the Local minima part. Its one hidden unit is on for every training cell, so g'(z_i1) = A_i1 (1 - A_i1) is at most 4.6 x 10^-7, and every delta_i1 is nearly 0 whatever the output errors: the hidden weights get almost no gradient. The output weights solve the output layer's logistic regression on a unit that is always on, so their gradient is 0 too. The largest entry of the gradient there is 2.8 x 10^-8, against 0.126 at the starting weights of the previous part, and any method that follows the gradient stays put. A saturated unit, one whose activation is flat at 0 or 1 over the data, stops learning this way, which is one reason inputs are standardized and starting weights are small.
+:::
+
+## Numerical check
+
+::: {style="font-size: 0.7em"}
+Central difference; $h$ small, $u_m$ has 1 in position $m$ and 0 elsewhere:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\left[L(\theta + h\,u_m) - L(\theta - h\,u_m)\right]/(2h)
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Approximates $\partial L/\partial\theta_m$, with an error of order $h^2$
+- Two evaluations of $L$ per weight: too slow to fit with
+:::
+
+::: notes
+A derivative can be checked without calculus: the central difference, with u_m the vector with 1 in position m and 0 elsewhere and h small, approximates the partial derivative of L with respect to theta_m with an error of order h^2. It needs two evaluations of L per weight, so it is too slow to fit with, but it checks the backpropagation formulas. This is the learning objective's "verify it against a numerical gradient".
+:::
+
+## Numerical check: output
+
+::: {.code-med}
+```r
+# Backpropagation against central differences, at the starting weights.
+backprop <- unlist(gradient(W_start, beta_start, X, y))
+numerical <- numerical_gradient(W_start, beta_start, X, y)
+check <- cbind(backprop, numerical)
+rownames(check) <- weight_names
+round(t(check), 5)
+```
+
+```
+             w10      w20      w30      w11     w21    w31      w12    w22
+backprop  0.0109 -0.00903 -0.00032 -0.00703 0.00593 0.0002 -0.02046 0.0143
+numerical 0.0109 -0.00903 -0.00032 -0.00703 0.00593 0.0002 -0.02046 0.0143
+              w32   beta0   beta1   beta2   beta3
+backprop  0.00056 0.12588 0.05058 0.04869 0.07337
+numerical 0.00056 0.12588 0.05058 0.04869 0.07337
+```
+:::
+
+::: notes
+At the starting weights, the 13 partial derivatives by backpropagation and by central differences. numerical_gradient() is the chapter's helper in a collapsed Code callout; the weight names are w_kj, hidden unit k by column j, then beta_0 to beta_3. The largest absolute difference between the two is 4.0 x 10^-12, against partial derivatives as large as 0.126.
+:::
+
+# Stochastic gradient descent
+
+::: notes
+The data are the training cells and the starting weights are those of the Gradient descent part. Each step of gradient descent computes the gradient over all 1,009 training cells.
+:::
+
+## Mini-batch gradient
+
+::: {style="font-size: 0.8em"}
+$$
+\nabla L_{\mathcal{B}}(\theta) = \frac{1}{|\mathcal{B}|}
+\sum_{i \in \mathcal{B}}\nabla L_i(\theta),
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\mathcal{B}$ — mini-batch: a subset of the training observations
+- $|\mathcal{B}|$ — its size, the batch size
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+$$
+E\left[\nabla L_{\mathcal{B}}(\theta)\right] = \nabla L(\theta)
+$$
+:::
+
+::: {style="font-size: 0.7em"}
+Each observation equally likely to be in $\mathcal{B}$: unbiased, at a fraction $|\mathcal{B}|/n$ of the cost
+:::
+:::
+
+::: notes
+The loss is a mean, so its gradient is the mean of the per-observation gradients, grad L(theta) = (1/n) times the sum of grad L_i(theta). For a set B of observations drawn at random, the display is the mean over the batch. When each observation is equally likely to be in B, it is in it with probability |B|/n, so the expectation of the mini-batch gradient is (1/|B|) times the sum over i of (|B|/n) grad L_i(theta), which is grad L(theta): the mini-batch gradient is an unbiased estimate of the gradient at a fraction |B|/n of the cost.
+:::
+
+## Mini-batch gradient descent
+
+::: {.incremental style="font-size: 0.7em"}
+- Shuffle the training observations, split into mini-batches, one step per mini-batch
+- Epoch: one pass through all $n$ observations, about $n/|\mathcal{B}|$ steps
+- $|\mathcal{B}| = n$: batch gradient descent, one step per epoch
+- $|\mathcal{B}| = 1$: stochastic gradient descent, $n$ steps per epoch
+:::
+
+::: notes
+Mini-batch gradient descent shuffles the training observations, splits them into mini-batches, and takes one step with each mini-batch's gradient. One pass through all n observations, about n/|B| steps, is an epoch. With |B| = n it is the gradient descent of the previous parts, often called batch gradient descent, one step per epoch; with |B| = 1 it is stochastic gradient descent, n steps per epoch, each with one observation's gradient. If Mini-batch gradient descent: code is dropped, say: minibatch_descent() takes a fresh random split into mini-batches in every epoch, one gradient step for each mini-batch, and records the training log loss on all the cells after each epoch.
+:::
+
+## Mini-batch gradient descent: code
+
+::: {.code-med}
+```r
+# Mini-batch gradient descent: one step per mini-batch, a fresh random
+# split into mini-batches in every epoch.
+minibatch_descent <- function(W, beta, X, y, eta, epochs, batch_size) {
+  n <- nrow(X)
+  loss <- numeric(epochs)
+  for (t in seq_len(epochs)) {
+    batches <- split(sample(n), ceiling(seq_len(n) / batch_size))
+    for (b in batches) {
+      grad <- gradient(W, beta, X[b, , drop = FALSE], y[b])
+      W <- W - eta * grad$W
+      beta <- beta - eta * grad$beta
+    }
+    loss[t] <- log_loss(W, beta, X, y)
+  }
+  list(W = W, beta = beta, loss = loss)
+}
+```
+:::
+
+::: notes
+Mini-batch gradient descent: one step per mini-batch, a fresh random split into mini-batches in every epoch. sample(n) shuffles the observations, split() with ceiling(seq_len(n) / batch_size) cuts the shuffle into batches, the inner loop takes one gradient step per batch with gradient() on that batch's rows, and the loss after each epoch is computed on all the training cells. With batch_size = n it is gradient_descent(). If this slide is dropped, say the sentence in the notes of Mini-batch gradient descent.
+:::
+
+## Paths
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/paths-figure-1.png)
+
+::: notes
+The figure shows the training log loss after each of 100 epochs from the same starting weights and with the same learning rate, eta = 1, one panel each for batch (|B| = n), mini-batch (|B| = 32) and stochastic (|B| = 1) gradient descent. An epoch is 1 step of batch gradient descent, 32 steps with mini-batches of 32, and 1,009 steps of stochastic gradient descent, each step cheaper as the batch shrinks. Batch: the smoothest path and the slowest, from 0.680 after one epoch to 0.522 after 100. Mini-batch: after 100 epochs it is at 0.470, with wiggles, ranging from 0.469 to 0.507 over the last 50 epochs. Stochastic: 0.665 after a single epoch, but the noisiest path, from 0.472 to 0.802 over the last 50 epochs: each step follows one cell's gradient, and with a fixed learning rate it keeps bouncing around the minimum instead of settling. Large networks are fit with mini-batches: a gradient over a few dozen or a few hundred observations is a good enough direction, and the data need not fit in memory at once.
+:::
+
+# Regularization
+
+::: notes
+The data are the training cells of the first figure. The previous lecture found that a network with many hidden units bends its boundary around small groups of training cells; with K = 10, its test error rate was above that of K = 3.
+:::
+
+## Weight decay
+
+::: {style="font-size: 0.8em"}
+$$
+-\ell(\theta) + \lambda\sum_m\theta_m^2 = nL(\theta) +
+\lambda\sum_m\theta_m^2,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- the sum runs over all the weights, the $w_{kj}$ and the $\beta_k$
+- $\lambda \ge 0$ — tuning parameter, `nnet()`'s argument `decay`
+:::
+
+::: notes
+Weight decay adds the ridge penalty to the loss: the weights minimize the display. For a quantitative response, nL(theta) is the RSS and the criterion is the ridge regression criterion, RSS + lambda times the sum of beta_j^2, with a network's weights in place of the regression estimates. As in ridge regression, the penalty charges the same for a weight on any input, so the inputs must be standardized first. Unlike the ridge lecture, nnet() penalizes the intercepts w_k0 and beta_0 too.
+:::
+
+## Weight decay: update
+
+::: {style="font-size: 0.7em"}
+Gradient of the criterion:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+n\nabla L(\theta) + 2\lambda\theta
+$$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+Gradient descent on the mean, dividing by $n$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\theta^{(t+1)} = \left(1 - \frac{2\eta\lambda}{n}\right)\theta^{(t)} -
+\eta\,\nabla L\left(\theta^{(t)}\right)
+$$
+:::
+
+::: {style="font-size: 0.7em"}
+Every weight is multiplied by a factor just below 1 before each step
+:::
+:::
+
+::: notes
+The penalty's partial derivative with respect to a weight w is 2 lambda w, so the gradient of the criterion is n grad L(theta) + 2 lambda theta. Dividing by n, as gradient descent on the mean does, the update becomes the second display: before each step, every weight is multiplied by a factor just below 1. It decays toward 0 unless the loss pulls it back, hence the name. A hidden unit whose weights are kept small stays in the steep middle of the sigmoid, away from the hard steps of large weights. (The chapter ends the second display with a colon, which the slide drops.)
+:::
+
+## Weight decay: plot
+
+::: {.panel-tabset .fig-tabs}
+
+### $\lambda = 0$
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/decay-1-figure-1.png)
+
+### $\lambda = 0.01$
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/decay-2-figure-1.png)
+
+### $\lambda = 0.1$
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/decay-3-figure-1.png)
+
+### $\lambda = 1$
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/decay-4-figure-1.png)
+
+:::
+
+::: notes
+The tabs show the K = 10 network, each the best of five starts, with weight decay lambda from 0 (the previous lecture's fit) to 1: the region classified WS is shaded and the boundary p-hat(x) = 0.5 is drawn. With lambda = 0 the boundary bends around small groups of training cells and adds fragments where there are none, among them a thin diagonal strip across the poorly segmented cells. With lambda = 0.01 it still has holes in the band; with lambda = 0.1 it is a smooth band that closes at large volumes. With lambda = 1 the band's upper edge is gone, and the boundary is a single curve, not far from logistic regression's line. The next slide puts numbers on it.
+:::
+
+## Weight decay: table
+
+::: {.auto-table}
+| $\lambda$| $\sum\widehat\theta_m^2$| Training log loss| Training error rate| Test log loss| Test error rate|
+|---------:|--------------------:|-----------------:|-------------------:|-------------:|---------------:|
+|         0|            1,624,262|             0.424|               22.6%|           Inf|           25.0%|
+|      0.01|                  938|             0.442|               23.3%|         0.474|           23.3%|
+|       0.1|                  111|             0.466|               24.4%|         0.459|           23.9%|
+|         1|                 28.6|             0.490|               26.6%|         0.487|           24.4%|
+
+
+:::
+
+::: notes
+Without the penalty the sum of the squared estimates is 1,624,262: some hidden units are hard steps. With lambda = 0.01 it falls to 938, and with lambda = 1 to 28.6. The training log loss rises with lambda, from 0.424 to 0.490. The test log loss of the unpenalized network is listed as infinite, and that is nnet()'s arithmetic, not the network's: nnet() returns a probability of exactly 0 or 1 when |f(x)| > 15, and the hard steps put 11 test cells on the wrong side with |f(x)| up to 199. Computed from the same weights by log_loss(), on the log scale, the test log loss is finite but large, 1.829. Among the penalized networks it is smallest, 0.459, at lambda = 0.1. The test error rates differ less, from 23.3% to 25.0%. Choosing lambda by the test cells would make them validation data; the Tuning part chooses it by cross-validation instead.
+:::
+
+## Early stopping
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/stopping-figure-1.png){height=500}
+
+::: notes
+The figure follows gradient_descent() on a network with K = 30 hidden units, the previous lecture's most flexible, for 10,000 steps with eta = 1 from nnet()'s starting weights, recording the log loss of the training cells and of the test cells every 10 steps. The training log loss falls throughout, to 0.459 after 10,000 steps. The test log loss falls with it at first, reaches its smallest value, 0.456, after 4,390 steps (the dotted line), and then rises to 0.460 while the training log loss keeps falling: the network has started fitting the training cells' noise. Gradient descent from small starting weights fits the broad pattern first and the details of the training data later, so stopping before the loss is minimized also regularizes. Early stopping ends the fit where the log loss of validation data, observations held out from the fit, is smallest. The test cells play that role in the figure only to show the shape; in practice the stopping step is chosen with validation data, and the test cells are used once, at the end.
+:::
+
+# Tuning
+
+::: notes
+The data are the training cells of the first figure. The number of hidden units K and the weight decay lambda are both tuning parameters, and they interact: a large K with a large lambda can be as smooth as a small K.
+:::
+
+## Cross-validation
+
+::: {style="font-size: 0.8em"}
+$$
+\text{CV}_{(10)}(K, \lambda) = \sum_{\ell=1}^{10}\frac{n_\ell}{n}
+\text{Err}_\ell,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\text{Err}_\ell$ — error rate on fold $\ell$
+- $n_\ell$ — number of cells in fold $\ell$
+- Log loss: $\text{Err}_\ell$ replaced by the log loss on fold $\ell$
+:::
+
+::: notes
+The training cells are split at random into 10 folds, the same folds for every setting. For each pair (K, lambda) in a grid, and each fold l, the network is fit, the best of three starts, to the other nine folds, and its probabilities are computed for the cells in fold l. As in the cross-validation lecture, the display is the size-weighted mean of the fold error rates, with Err_l the error rate on fold l and n_l its number of cells; the cross-validation estimate of the log loss replaces Err_l by the log loss on fold l.
+:::
+
+## Cross-validation: heat maps
+
+::: {.panel-tabset .wide-tabs}
+
+### Log loss
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/cv-loss-figure-1.png)
+
+### Error rate
+
+![](../_freeze/10-deep-learning/20-fitting-neural-networks/figure-html/cv-error-figure-1.png)
+
+:::
+
+::: notes
+The heat maps show both estimates for every pair, with the chosen pair outlined. A cell reads "Inf" when some held-out cell was given probability exactly 0 of its own class. 4 of the 25 settings have an infinite cross-validation log loss, 3 of them without weight decay: a fold's network put some held-out cell on the wrong side with |f(x)| > 15, where nnet() returns a probability of exactly 0 of its own class, and the log loss of a probability of 0 is infinite. The smallest estimate of the log loss, 0.470, is at K = 3 and lambda = 0.01, the chosen setting; its estimate of the error rate is 23.9%. The error rates are close together: a proportion near 23.9% estimated from 1,009 cells has a standard error of about 1.3 percentage points, and 16 of the 25 settings, counting the chosen one, are within one standard error of the chosen one's error rate. The smallest estimate of the error rate, 23.8%, belongs to the unpenalized network with K = 5, whose cross-validation log loss is infinite; it differs from the chosen setting's by less than one standard error. The log loss uses the probabilities, not only which side of 0.5 they fall on, so it separates settings that the error rate cannot. The chosen network is refit to all the training cells (the chapter's tuned-fit chunk, best of five starts): its test error rate is 23.2% and its test log loss 0.456.
+:::
+
+## Test error
+
+::: {.auto-table}
+|Model                              | CV error rate| CV log loss| Test error rate| Test log loss|
+|:----------------------------------|-------------:|-----------:|---------------:|-------------:|
+|Logistic regression                |         28.2%|       0.511|           27.8%|         0.512|
+|Network, K = 3, no decay           |         24.9%|       0.476|           23.7%|         0.459|
+|Tuned network, K = 3, decay = 0.01 |         23.9%|       0.470|           23.2%|         0.456|
+
+
+:::
+
+::: notes
+The table picks up the previous lecture's comparison: logistic regression, the previous lecture's K = 3 network without weight decay, and the tuned network, with cross-validation estimates from the same folds before the test values. The tuned network's cross-validation log loss is the smallest of the 25 settings', since it was chosen by it, and so is optimistic; its cross-validation error rate, 23.9%, is not the smallest, which is 23.8%. The test columns are the fair comparison. Both networks beat logistic regression on every column: the tuned network misclassifies 23.2% of the 1,010 test cells, against 27.8% for logistic regression, and its test log loss is 0.456 against 0.512. The two networks are close to each other: their test error rates differ by 0.5 percentage points, less than the standard error of a test error rate near these, about 1.3 percentage points. On two inputs a band needs only a few hidden units, and weight decay's gain shows in the heat map rather than here: with lambda = 0.1 every K in the grid has a cross-validation log loss between 0.473 and 0.478, so a generous K costs little. The next lecture compares networks with the course's other classifiers on all of the study's measurements.
+:::
+
+## Conclusion
+
+- The loss has no closed-form minimizer and is not convex: fit from several random starts
+- Gradient descent steps against the gradient: the learning rate matters
+- Backpropagation computes the gradient: output errors, then hidden errors
+- Mini-batches give cheap, unbiased gradient estimates
+- Weight decay (the ridge penalty) and early stopping regularize
+- Choose $K$ and $\lambda$ together by cross-validation; judge the tuned network once on the test cells
+
+::: notes
+A neural network's weights have no closed-form estimate, and its loss is not convex: swapping hidden units gives copies of every minimum, saturated units give flat regions, and different random starts stop at different local minima. The loss is the mean of per-observation losses, the log loss for a two-class response and the squared residual for a quantitative one, and it is minimized by following its gradient. Gradient descent takes steps theta <- theta - eta grad L(theta); too small a learning rate crawls and too large a one overshoots. Backpropagation computes the gradient with the chain rule: a forward pass computes the activations and the output, the output error p-hat_i - y_i gives the output weights' gradient, the logistic regression gradient with the activations as features, and the hidden errors, the output error passed back through beta_k and g', give the hidden weights'. A numerical gradient checks it. Because the loss is a mean, a mini-batch's gradient is an unbiased estimate of it at a fraction of the cost; mini-batch and stochastic gradient descent take many cheap, noisy steps per epoch instead of one exact one. Flexible networks overfit, and two regularizers counter it: weight decay is the ridge penalty on the weights, which shrinks every weight toward 0 at each step, and early stopping ends the fit where the validation loss is smallest. In practice, standardize the inputs, fit from several random starts and keep the best, and choose the number of hidden units and the weight decay together by cross-validation, judging the chosen network once on the test data.
+
+The next lecture, multilayer neural networks, stacks hidden layers, so that each layer's features are built from the previous layer's, and extends the output layer to more than two classes with the softmax function.
+:::

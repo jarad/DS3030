@@ -1,0 +1,1430 @@
+# Large Language Models
+
+[Slides for this lecture](10-large-language-models_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+library("janeaustenr")
+theme_set(theme_bw())
+
+# The chapter's seed, the date the file was created; set again before every
+# random draw.
+seed <- 20261120
+set.seed(seed)
+
+# Printed output wraps at 80 characters.
+options(width = 80)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits)
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A large number with a thousands separator, for prose.
+big <- function(x) {
+  format(round(x), big.mark = ",", scientific = FALSE, trim = TRUE)
+}
+
+# The same for use inside $...$, where a bare comma would be spaced as
+# punctuation.
+big_math <- function(x) {
+  format(round(x), big.mark = "{,}", scientific = FALSE, trim = TRUE)
+}
+
+# A word or name set as code in prose.
+code <- function(x) {
+  paste0("`", x, "`")
+}
+
+# A book title, italicized in prose.
+book_title <- function(x) {
+  paste0("*", x, "*")
+}
+
+# Color-blind-friendly (Okabe-Ito) colors.
+okabe_ito <- c("#E69F00", "#56B4E9", "#009E73", "#0072B2", "#D55E00",
+               "#CC79A7", "#000000")
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **describe** a language model as a classifier whose classes are the
+tokens of a vocabulary, which predicts the next token from the previous
+ones with a softmax and is trained by minimizing the log loss,
+- **explain** how a language model is evaluated on held-out text by its
+log loss and perplexity, and **explain** why counting word sequences needs
+shrinkage and overfits as the context grows,
+- **describe** embeddings as learned features and attention as a
+softmax-weighted average of the representations of the other words in the
+context, and **relate** both to features, principal components, and
+kernels from earlier in the course,
+- **describe** at a high level how a large language model is pretrained
+and then adapted to follow instructions,
+- **recognize** the limits of a large language model, among them
+plausible but false text, memorization, leakage, and calibration, and
+**explain** each from the model's training objective and the held-out
+discipline of this course.
+:::
+
+This is the last of five lectures on neural networks and the last lecture
+of the course. It is **not examined**: it explains how a large language
+model is built and trained in terms of what the course has taught, and
+where its limits come from. A language model is a classifier whose
+classes are the possible next words, with probabilities from a softmax,
+trained by minimizing the log loss on a very large amount of text. ISLR2
+has no chapter on language models; this lecture builds each idea on a
+small model fit in R.
+
+## Austen novels
+
+### Novels
+
+**Question.** How well can the next word of a novel be predicted from the
+words before it?
+
+**Data.** `janeaustenr::austen_books()` holds the text of Jane Austen's
+six completed novels, one row per line of the printed text, with the
+novel in the column `book`.
+
+```{r novels}
+# The six novels, one row per line of text.
+novels <- austen_books()
+count(novels, book)
+```
+
+The observations are **words**, each in its place in a novel.
+*Persuasion* opens with these lines:
+
+```{r passage}
+# The first lines of Persuasion's first chapter.
+persuasion <- filter(novels, book == "Persuasion")
+start <- str_which(persuasion$text, "^Sir Walter Elliot")[1]
+writeLines(persuasion$text[start:(start + 4)])
+```
+
+### Split
+
+```{r split-names}
+# Each novel goes whole to one role.
+train_books <- c("Sense & Sensibility", "Pride & Prejudice",
+                 "Mansfield Park", "Emma")
+validation_book <- "Northanger Abbey"
+test_book <- "Persuasion"
+```
+
+The **training novels** are
+`r paste(book_title(train_books[1:3]), collapse = ", ")` and
+`r book_title(train_books[4])`; the **validation novel**, used to choose
+tuning parameters and to study the fitted models, is
+`r book_title(validation_book)`; the **test novel**,
+`r book_title(test_book)`, is scored once, in the test results table; no
+model is fit or tuned on it, and its text also supplies the example
+passage.
+
+## Next-token prediction
+
+### Classes
+
+A text is turned into words by lowercasing it, dropping apostrophes, and
+splitting it at every character that is not a letter:
+
+```{r tokenize}
+# Lowercase, drop apostrophes, split at anything that is not a letter.
+tokenize <- function(text) {
+  text <- tolower(paste(text, collapse = " "))
+  text <- gsub("'", "", text)
+  words <- strsplit(text, "[^a-z]+")[[1]]
+  words[words != ""]
+}
+passage_words <- tokenize(persuasion$text[start:(start + 4)])
+head(passage_words, 12)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r classes-table}
+#| output: false
+# Each word of the passage is the class to predict from the words before it.
+n_rows <- 8
+classes_table <- tibble(
+  t = seq_len(n_rows),
+  `Previous words` = sapply(seq_len(n_rows), function(t) {
+    if (t == 1) {
+      return("(start)")
+    }
+    paste(passage_words[seq_len(t - 1)], collapse = " ")
+  }),
+  `Next word (class)` = passage_words[seq_len(n_rows)]
+) |>
+  knitr::kable(align = "rll")
+```
+:::
+
+```{r classes-figure}
+#| echo: false
+classes_table
+```
+
+Each row is one observation of a classification problem. The response is
+the next word, a categorical variable whose classes are the words of a
+fixed list, the **vocabulary**; the explanatory variables are the words
+before it, its **context**. With the words of the vocabulary numbered
+$m = 1, \ldots, M$, a language model estimates
+
+$$
+\Pr(Y_t = m \mid y_1, \ldots, y_{t-1}), \qquad m = 1, \ldots, M,
+$$
+
+where
+
+- $Y_t$ is the word at position $t$ of a text, a random variable, and
+$y_t$ its observed value,
+- $y_1, \ldots, y_{t-1}$ are the words before it, the context, and
+- $M$ is the number of words in the vocabulary, the number of classes, as
+in the multilayer networks lecture.
+
+A neural network gives these probabilities with that lecture's softmax:
+one output unit per word, with score $f_m$, and
+$p_m = e^{f_m}/\sum_{m'=1}^M e^{f_{m'}}$.
+
+### Log loss
+
+A model is judged by the probability it gave to the word that actually
+came next. Over the $T$ words of a text that are scored, the **log
+loss** is
+
+$$
+\text{Log loss} = -\frac{1}{T}\sum_{t=1}^T
+\log\hat p\left(y_t \mid y_1, \ldots, y_{t-1}\right),
+$$
+
+where
+
+- $T$ is the number of words scored (in this lecture, every word from the
+fourth on, so that each has a full context),
+- $\hat p(y_t \mid y_1, \ldots, y_{t-1})$ is the estimated probability of
+the word that came next, $y_t$, given the words before it.
+
+This is the log loss of the classification lecture with the words as the
+observations and the vocabulary as the classes. Minimizing it over the
+training text is maximum likelihood, as in logistic regression and in
+fitting a neural network, and a large language model is trained by
+minimizing it.
+
+### Tokens
+
+A model can only predict a class it has, so the vocabulary is fixed
+before fitting. Here it is the most frequent words of the training novels
+plus one class, `UNK` (unknown), that stands for every other word.
+
+```{r vocabulary}
+# Words of every novel, then the vocabulary from the training novels only.
+words <- novels |>
+  group_by(book) |>
+  summarise(words = list(tokenize(text)))
+book_words <- set_names(words$words, words$book)
+train_words <- unlist(book_words[train_books])
+
+n_vocab <- 2000
+word_counts <- sort(table(train_words), decreasing = TRUE)
+vocab <- c(names(word_counts)[seq_len(n_vocab)], "UNK")
+```
+
+```{r vocabulary-summary}
+#| include: false
+test_words <- book_words[[test_book]]
+unk_share_test <- mean(!test_words %in% vocab)
+passage_unk <- unique(passage_words[!passage_words %in% vocab])
+```
+
+The training novels have `r big(length(train_words))` words, of
+`r big(length(word_counts))` distinct ones. The vocabulary keeps the
+`r big(n_vocab)` most frequent, so $M = `r big_math(length(vocab))`$
+with `UNK`. In the test novel, `r pct(unk_share_test)` of the words become
+`UNK`; in the passage they are
+`r paste(code(passage_unk), collapse = ", ")`.
+
+The units a language model predicts are called **tokens**. Large language
+models use **subword** tokens, frequent words and frequent pieces of
+words learned from the training text, so that a rare word is spelled
+from pieces. A toy version splits a word greedily into the vocabulary's
+words, frequent strings of two to four letters, and single letters:
+
+::: {.callout-note collapse="true"}
+### Code
+```{r subword}
+#| output: false
+# Strings of 2 to 4 letters inside the training words, weighted by how
+# often each word occurs; keep the most frequent.
+n_pieces <- 500
+word_freq <- tibble(word = names(word_counts),
+                    n = as.vector(word_counts))
+inner_strings <- map_dfr(2:4, function(k) {
+  word_freq |>
+    filter(nchar(word) >= k) |>
+    mutate(start = map(nchar(word), function(m) {
+      seq_len(m - k + 1)
+    })) |>
+    unnest(start) |>
+    mutate(piece = substr(word, start, start + k - 1))
+}) |>
+  count(piece, wt = n, sort = TRUE)
+pieces <- unique(c(vocab[seq_len(n_vocab)],
+                   head(inner_strings$piece, n_pieces),
+                   letters))
+
+# Greedy longest match from the left.
+subword <- function(word) {
+  out <- character(0)
+  while (nchar(word) > 0) {
+    k <- nchar(word)
+    while (!substr(word, 1, k) %in% pieces) {
+      k <- k - 1
+    }
+    out <- c(out, substr(word, 1, k))
+    word <- substr(word, k + 1, nchar(word))
+  }
+  out
+}
+
+subword_table <- tibble(
+  Word = passage_unk,
+  Pieces = sapply(passage_unk, function(word) {
+    paste(subword(word), collapse = " + ")
+  })
+) |>
+  knitr::kable(align = "ll")
+```
+:::
+
+```{r subword-figure}
+#| echo: false
+subword_table
+```
+
+Every word now has a spelling in a fixed vocabulary of
+`r big(length(pieces))` tokens. The rest of this lecture uses words.
+
+## Bigram model
+
+### Counts
+
+The simplest model with a context uses only the previous word. A
+**bigram** is a pair of consecutive words, and the bigram model estimates
+the probability that word $m$ follows word $r$ from the pairs in the
+training novels.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r ids}
+# Words as integer ids in the vocabulary; UNK is the last id.
+M <- length(vocab)
+ids <- function(words) {
+  i <- match(words, vocab)
+  i[is.na(i)] <- M
+  i
+}
+book_ids <- lapply(book_words, ids)
+train_ids <- book_ids[train_books]
+validation_ids <- book_ids[[validation_book]]
+test_ids <- book_ids[[test_book]]
+```
+:::
+
+```{r bigram-counts}
+# Consecutive pairs (previous word r, next word m) in each training novel.
+pairs <- map_dfr(train_ids, function(x) {
+  tibble(r = head(x, -1), m = tail(x, -1))
+})
+bigram <- pairs |>
+  count(r, m, name = "n_rm") |>
+  group_by(r) |>
+  mutate(n_r = sum(n_rm), p_hat = n_rm / n_r) |>
+  ungroup()
+```
+
+```{r n-top}
+#| include: false
+n_top <- 5
+```
+
+The estimate is the share of the times $r$ was followed by $m$,
+
+$$
+\hat p(m \mid r) = \frac{n_{rm}}{n_r},
+$$
+
+where
+
+- $r$ and $m$ are words of the vocabulary, the previous word and the next,
+- $n_{rm}$ is the number of times word $m$ follows word $r$ in the
+training novels, and
+- $n_r = \sum_{m=1}^M n_{rm}$ is the number of times $r$ is followed by
+any word.
+
+These are the maximum likelihood estimates: for each $r$, the
+log-likelihood $\sum_m n_{rm}\log p(m \mid r)$, maximized subject to
+$\sum_m p(m \mid r) = 1$, gives the observed shares. Row $r$ of the
+$M \times M$ matrix of estimates is the estimated distribution of the
+next word after $r$. The table shows the `r n_top` most likely next
+words after a few words.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r next-words}
+#| output: false
+# The most likely next words after each of a few words.
+show_words <- c("mr", "miss", "she", "could", "very")
+next_words <- bigram |>
+  filter(r %in% ids(show_words)) |>
+  group_by(r) |>
+  slice_max(p_hat, n = n_top, with_ties = FALSE) |>
+  mutate(rank = row_number(),
+         entry = paste0(vocab[m], " (", formatC(p_hat, format = "f",
+                                                  digits = 3), ")")) |>
+  ungroup() |>
+  mutate(r = factor(vocab[r], levels = show_words)) |>
+  arrange(r)
+next_words_table <- next_words |>
+  select(Word = r, rank, entry) |>
+  pivot_wider(names_from = rank, values_from = entry) |>
+  knitr::kable(align = "llllll")
+
+# The most likely word after "could" and "very".
+top_after <- function(word) {
+  next_words |>
+    filter(r == word, rank == 1)
+}
+stopifnot(vocab[top_after("very")$m] == "UNK")
+```
+:::
+
+```{r next-words-figure}
+#| echo: false
+next_words_table
+```
+
+After `could` comes `r code(vocab[top_after("could")$m])` with
+probability `r fmt(top_after("could")$p_hat, 3)`; after `very` the most
+likely class is `UNK`.
+
+### Generation
+
+A language model generates text by sampling: draw the next word from
+$\hat p(\cdot \mid r)$, append it, and repeat with it as the new $r$.
+
+```{r generate-bigram}
+# Sample 40 words from the bigram model, starting from "she".
+generate_bigram <- function(first, n_words) {
+  out <- ids(first)
+  for (t in 2:n_words) {
+    row <- filter(bigram, r == out[t - 1])
+    out[t] <- row$m[sample.int(nrow(row), 1, prob = row$p_hat)]
+  }
+  vocab[out]
+}
+set.seed(seed)
+writeLines(strwrap(paste(generate_bigram("she", 40), collapse = " "), 72))
+```
+
+Each pair of consecutive words is plausible; the whole is not a sentence,
+because the model sees one word back.
+
+### Held-out log loss
+
+The bigram model is compared on the validation novel with the
+**unigram** model, which ignores the context and gives word $m$ its share
+of the training words,
+
+$$
+\hat\pi_m = \frac{n_m + 1}{N + M},
+$$
+
+where
+
+- $n_m$ is the number of times word $m$ occurs in the training novels,
+- $N$ is the number of training words, and
+- the 1 added to each count gives every word a positive probability, even
+one absent from the training text; $\hat\pi_m$ plays the part of the
+class proportions $\hat\pi_k$ of the discriminant analysis lectures.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r ngram-machinery}
+#| output: false
+# The context of the n-gram model at positions t: the previous n - 1 ids
+# combined into one number.
+context_key <- function(x, t, n) {
+  key <- rep(0, length(t))
+  if (n > 1) {
+    for (k in (n - 1):1) {
+      key <- key * M + x[t - k]
+    }
+  }
+  key
+}
+
+# Counts of (context, next word) and of contexts, within each novel.
+count_ngrams <- function(texts, n) {
+  grams <- map_dfr(texts, function(x) {
+    t <- n:length(x)
+    tibble(key = context_key(x, t, n), m = x[t])
+  })
+  list(pair = count(grams, key, m, name = "n_km"),
+       context = count(grams, key, name = "n_k"))
+}
+
+# Unigram, bigram, trigram and 4-gram counts of some training texts.
+fit_ngrams <- function(texts, max_n = 4) {
+  all_ids <- unlist(texts)
+  list(unigram = (tabulate(all_ids, M) + 1) / (length(all_ids) + M),
+       counts = lapply(seq_len(max_n), function(n) {
+         if (n == 1) {
+           return(NULL)
+         }
+         count_ngrams(texts, n)
+       }))
+}
+
+# Probability of each word from position 4 on, under the models using
+# 0, 1, ..., length(alphas) - 1 previous words; each model is shrunk
+# toward the one with one word less, with the alphas[n] given.
+word_probs <- function(model, x, alphas) {
+  t <- 4:length(x)
+  p <- model$unigram[x[t]]
+  out <- list(p)
+  for (n in seq_along(alphas)[-1]) {
+    tokens <- tibble(key = context_key(x, t, n), m = x[t]) |>
+      left_join(model$counts[[n]]$pair, by = c("key", "m")) |>
+      left_join(model$counts[[n]]$context, by = "key") |>
+      mutate(n_km = replace_na(n_km, 0), n_k = replace_na(n_k, 0))
+    p <- (tokens$n_km + alphas[n] * p) / (tokens$n_k + alphas[n])
+    out[[n]] <- p
+  }
+  out
+}
+
+log_loss <- function(p) {
+  -mean(log(p))
+}
+
+model <- fit_ngrams(train_ids)
+
+# The unshrunk bigram (alpha = 0) on the validation novel.
+unshrunk <- word_probs(model, validation_ids, c(0, 0))
+stopifnot(!anyNA(unshrunk[[2]]))
+zero_share <- mean(unshrunk[[2]] == 0)
+unigram_validation <- log_loss(unshrunk[[1]])
+bigram_validation <- log_loss(unshrunk[[2]])
+bigram_validation_text <- if (is.infinite(bigram_validation)) {
+  "infinite"
+} else {
+  fmt(bigram_validation, 3)
+}
+n_validation <- length(unshrunk[[1]])
+```
+:::
+
+Every model is scored on the same `r big(n_validation)` words of the
+validation novel, the fourth word on. The unigram model's log loss is
+`r fmt(unigram_validation, 3)`.
+The bigram model's is `r bigram_validation_text`: `r pct(zero_share)` of
+the scored words follow a word they never followed in the training
+novels, so $n_{rm} = 0$, $\hat p(m \mid r) = 0$, and
+$-\log 0 = \infty$.
+
+The **perplexity** of a model on a text is
+
+$$
+\text{Perplexity} = \exp(\text{Log loss}),
+$$
+
+where the log loss uses the natural logarithm. A model that gives all
+$M$ words probability $1/M$ has log loss $\log M$ and perplexity $M$, so a
+perplexity of $k$ means the model is, on average, as uncertain as a
+uniform choice among $k$ words. The unigram model's validation perplexity
+is `r big(exp(unigram_validation))`, against `r big(M)` for the uniform
+choice. Perplexity is per token, so it compares models only on the same
+tokens: here `UNK` lumps every rare word into one class, and other tokens
+would give a different perplexity on the same text.
+
+### Shrinkage
+
+The fix shrinks each row of the bigram matrix toward the unigram
+probabilities:
+
+$$
+\hat p_\alpha(m \mid r) = \frac{n_{rm} + \alpha\,\hat\pi_m}{n_r + \alpha}
+= \frac{n_r}{n_r + \alpha}\,\hat p(m \mid r)
++ \frac{\alpha}{n_r + \alpha}\,\hat\pi_m,
+$$
+
+where
+
+- $\alpha \ge 0$ is a tuning parameter (unrelated to the trees chapters'
+cost-complexity $\alpha$ and the support vector weights $\alpha_i$),
+- $n_r/(n_r + \alpha)$ is the weight on the bigram estimate, and
+- $\alpha/(n_r + \alpha)$ the weight on the unigram estimate.
+
+For $\alpha > 0$ the estimate is never 0; $\alpha = 0$ gives the bigram
+model and a very large $\alpha$ the unigram model. Ridge regression
+shrinks estimates toward 0; this shrinks them toward the unigram, less
+for a frequent previous word than for a rare one. $\alpha$ is chosen on
+the validation novel.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r alpha-plot}
+#| output: false
+# Validation log loss of the shrunk bigram over a grid of alpha.
+alpha_grid <- 2^seq(-2, 12, by = 0.5)
+alpha_curve <- tibble(
+  alpha = alpha_grid,
+  loss = sapply(alpha_grid, function(a) {
+    log_loss(word_probs(model, validation_ids, c(0, a))[[2]])
+  })
+)
+alpha_2 <- alpha_curve$alpha[which.min(alpha_curve$loss)]
+stopifnot(alpha_2 > min(alpha_grid), alpha_2 < max(alpha_grid))
+bigram_tuned_validation <- min(alpha_curve$loss)
+alpha_small <- alpha_curve$alpha[1]
+loss_small <- alpha_curve$loss[1]
+
+alpha_plot <- ggplot(alpha_curve, aes(x = alpha, y = loss)) +
+  geom_hline(yintercept = unigram_validation, linetype = "dashed",
+             color = "grey40") +
+  annotate("text", x = alpha_small, y = unigram_validation,
+           label = "Unigram", hjust = 0, vjust = -0.5, color = "grey30") +
+  geom_line() +
+  geom_point() +
+  geom_point(data = filter(alpha_curve, alpha == alpha_2), size = 3,
+             shape = 1) +
+  scale_x_continuous(trans = "log2", breaks = 2^seq(-2, 12, by = 2),
+                     minor_breaks = 2^seq(-1, 11, by = 2),
+                     labels = scales::label_number(accuracy = 0.01,
+                                                   drop0trailing = TRUE,
+                                                   big.mark = ",")) +
+  scale_y_continuous(breaks = seq(4.6, 5.8, by = 0.2),
+                     minor_breaks = seq(4.7, 5.7, by = 0.2)) +
+  coord_cartesian(ylim = c(4.6, 5.8)) +
+  labs(x = expression("Shrinkage " * alpha * " (log scale)"),
+       y = "Validation log loss")
+```
+:::
+
+```{r alpha-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 3.8
+alpha_plot
+```
+
+With $\alpha = `r alpha_small`$ many words keep a probability near 0, and
+the validation log loss is `r fmt(loss_small, 3)`. The smallest
+validation log loss, `r fmt(bigram_tuned_validation, 3)`, is at
+$\alpha = `r big_math(alpha_2)`$ (circled), against
+`r fmt(unigram_validation, 3)` for the unigram.
+
+### Longer contexts
+
+A trigram model conditions on the previous two words and a 4-gram model
+on the previous three, each estimated the same way and shrunk toward the
+model with one word less. The number of possible contexts grows with the
+context and the training novels do not:
+
+::: {.callout-note collapse="true"}
+### Code
+```{r contexts}
+#| output: false
+# Possible contexts, contexts seen in training, and the share of scored
+# validation words whose context was never seen.
+validation_t <- 4:length(validation_ids)
+context_table_data <- tibble(
+  n = 2:4,
+  possible = M^(n - 1),
+  seen = sapply(n, function(k) {
+    nrow(model$counts[[k]]$context)
+  }),
+  unseen_share = sapply(n, function(k) {
+    keys <- context_key(validation_ids, validation_t, k)
+    mean(!keys %in% model$counts[[k]]$context$key)
+  })
+)
+context_table <- context_table_data |>
+  transmute(Model = c("Bigram", "Trigram", "4-gram"),
+            `Previous words` = n - 1,
+            `Possible contexts` = format(possible, big.mark = ",",
+                                         scientific = FALSE),
+            `Contexts in training` = big(seen),
+            `Validation words with an unseen context` =
+              paste0(formatC(100 * unseen_share, format = "f",
+                             digits = 1), "%")) |>
+  knitr::kable(align = "lrrrr")
+```
+:::
+
+```{r contexts-figure}
+#| echo: false
+context_table
+```
+
+```{r light-alpha}
+#| include: false
+light_alpha <- 1
+```
+
+With `r big(length(train_words))` training words, the 4-gram model has
+far more possible contexts than words to estimate them from, and
+`r pct(context_table_data$unseen_share[3])` of the scored validation words
+come after three words never seen together in training. The tabs show
+the training and validation log loss as the context grows, with light
+shrinkage ($\alpha = `r light_alpha`$ at every step) and with $\alpha$
+chosen on the validation novel at each step.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r context-plot}
+#| output: false
+# Each step's alpha chosen on the validation novel, the shorter contexts'
+# alphas held at their chosen values.
+step_grid <- 2^seq(0, 12, by = 1)
+tune_next <- function(alphas) {
+  losses <- sapply(step_grid, function(a) {
+    probs <- word_probs(model, validation_ids, c(alphas, a))
+    log_loss(probs[[length(alphas) + 1]])
+  })
+  c(alphas, step_grid[which.min(losses)])
+}
+tuned_alphas <- tune_next(tune_next(c(0, alpha_2)))
+light_alphas <- c(0, rep(light_alpha, 3))
+
+# Training and validation log loss for 0 to 3 previous words.
+train_all <- unlist(train_ids)
+loss_by_context <- function(alphas) {
+  probs_train <- word_probs(model, train_all, alphas)
+  probs_validation <- word_probs(model, validation_ids, alphas)
+  tibble(context = 0:3,
+         Training = sapply(probs_train, log_loss),
+         Validation = sapply(probs_validation, log_loss))
+}
+context_losses <- bind_rows(
+  Light = loss_by_context(light_alphas),
+  Tuned = loss_by_context(tuned_alphas),
+  .id = "shrinkage"
+)
+context_long <- context_losses |>
+  pivot_longer(c(Training, Validation), names_to = "Data",
+               values_to = "loss")
+
+# The legend sits between the grid lines at 0 and 1 previous words.
+context_plot <- function(which) {
+  ggplot(filter(context_long, shrinkage == which),
+         aes(x = context, y = loss, color = Data, shape = Data,
+             linetype = Data)) +
+    geom_line() +
+    geom_point(size = 2.5) +
+    scale_color_manual(values = okabe_ito[c(1, 4)]) +
+    scale_x_continuous(breaks = 0:3, minor_breaks = NULL) +
+    scale_y_continuous(breaks = seq(0, 7, by = 1),
+                       minor_breaks = seq(0.5, 6.5, by = 1)) +
+    coord_cartesian(xlim = c(-0.2, 3.2), ylim = c(0, 7), expand = FALSE) +
+    labs(x = "Previous words in the context", y = "Log loss",
+         color = NULL, shape = NULL, linetype = NULL) +
+    theme(legend.position = "inside",
+          legend.position.inside = c(0.08, 0.03),
+          legend.justification = c(0, 0))
+}
+light_plot <- context_plot("Light")
+tuned_plot <- context_plot("Tuned")
+
+light <- filter(context_losses, shrinkage == "Light")
+tuned <- filter(context_losses, shrinkage == "Tuned")
+stopifnot(which.min(light$Validation) == 2,
+          all(diff(light$Training) < 0),
+          all(diff(tuned$Training) < 0))
+```
+:::
+
+::: {.panel-tabset}
+#### Light shrinkage
+```{r light-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+light_plot
+```
+
+#### Tuned shrinkage
+```{r tuned-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+tuned_plot
+```
+:::
+
+The context length is a flexibility. With light shrinkage the training
+log loss falls from `r fmt(light$Training[1], 2)` with no context to
+`r fmt(light$Training[4], 2)` with three previous words, and the
+validation log loss is U-shaped, smallest with one previous word
+(`r fmt(light$Validation[2], 2)`) and `r fmt(light$Validation[4], 2)`
+with three: the held-out curve of the bias-variance tradeoff. With tuned
+shrinkage ($\alpha$ of `r paste(big(tuned_alphas[2:3]), collapse = ", ")`
+and `r big(tuned_alphas[4])` for one, two and three previous words) the
+validation log loss falls to `r fmt(tuned$Validation[3], 3)` with two
+previous words and barely changes (`r fmt(tuned$Validation[4], 3)`) with
+three, while the gap between training and validation widens.
+
+### Test results
+
+The models with $\alpha$ chosen on the validation novel are scored on the
+test novel once, here:
+
+::: {.callout-note collapse="true"}
+### Code
+```{r test-table}
+#| output: false
+# Each tuned model on the validation and test novels.
+validation_probs <- word_probs(model, validation_ids, tuned_alphas)
+test_probs <- word_probs(model, test_ids, tuned_alphas)
+held_out <- tibble(
+  Model = c("Unigram", "Bigram", "Trigram", "4-gram"),
+  alpha = c(NA, tuned_alphas[-1]),
+  validation = sapply(validation_probs, log_loss),
+  test = sapply(test_probs, log_loss)
+)
+held_out_table <- held_out |>
+  transmute(Model,
+            `$\\alpha$` = if_else(is.na(alpha), "&mdash;", big(alpha)),
+            `Validation log loss` = formatC(validation, format = "f",
+                                            digits = 3),
+            `Validation perplexity` = big(exp(validation)),
+            `Test log loss` = formatC(test, format = "f", digits = 3),
+            `Test perplexity` = big(exp(test))) |>
+  knitr::kable(align = "lrrrrr")
+n_test <- length(test_probs[[1]])
+```
+:::
+
+```{r test-table-figure}
+#| echo: false
+held_out_table
+```
+
+On the `r big(n_test)` scored words of the test novel, the previous word
+cuts the perplexity from `r big(exp(held_out$test[1]))` to
+`r big(exp(held_out$test[2]))`, and three previous words only to
+`r big(exp(held_out$test[4]))`: counts of a context say nothing about a
+similar context never seen.
+
+## Embeddings
+
+### Word vectors
+
+```{r pca-rows}
+#| include: false
+n_rows_pca <- 500
+```
+
+Row $r$ of the bigram matrix describes word $r$ by the words that follow
+it, and words used alike should have similar rows. The figure takes the
+rows of the `r n_rows_pca` most frequent words, their square roots (so
+that the few most frequent next words do not dominate), and plots their
+first two principal component scores. A few words are marked by the
+part they play in a sentence, and some of those are labeled.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r pca-plot}
+#| output: false
+# Next-word distributions of the most frequent words, square-rooted.
+P <- matrix(0, n_rows_pca, M)
+frequent <- filter(bigram, r <= n_rows_pca)
+P[cbind(frequent$r, frequent$m)] <- frequent$p_hat
+rownames(P) <- vocab[seq_len(n_rows_pca)]
+pca <- prcomp(sqrt(P))
+scores <- as_tibble(pca$x[, 1:2], rownames = "word")
+
+# Words to mark, by the part they play in a sentence.
+word_groups <- tribble(
+  ~group, ~word,
+  "Pronoun", c("he", "she", "i", "they", "we"),
+  "Name", c("elinor", "elizabeth", "emma", "fanny", "marianne",
+            "edmund"),
+  "Noun", c("house", "room", "day", "time", "mother", "father",
+            "sister"),
+  "Preposition", c("of", "in", "with", "to", "from"),
+  "Determiner", c("the", "a", "his", "my", "their"),
+  "Verb", c("was", "is", "had", "have", "been")
+) |>
+  unnest(word) |>
+  mutate(group = factor(group, levels = unique(group)))
+grouped <- inner_join(scores, word_groups, by = "word")
+stopifnot(nrow(grouped) == nrow(word_groups))
+
+# A few words of each group are labeled, above or below their points
+# ("emma" to the right).
+label_below <- c("she", "we", "the", "elizabeth", "day")
+labeled <- grouped |>
+  filter(word %in% c("she", "we", "emma", "elizabeth", "room", "day",
+                     "of", "with", "to", "the", "my", "was", "have")) |>
+  mutate(vjust = if_else(word %in% label_below, 1.8, -0.8),
+         vjust = if_else(word == "emma", 0.5, vjust),
+         hjust = if_else(word == "emma", -0.25, 0.5))
+
+pca_plot <- ggplot(scores, aes(x = PC1, y = PC2)) +
+  geom_point(color = "grey80", size = 0.8) +
+  geom_point(data = grouped, aes(color = group, shape = group),
+             size = 2.2) +
+  geom_text(data = labeled, aes(label = word, color = group,
+                                vjust = vjust, hjust = hjust),
+            size = 3.2, show.legend = FALSE) +
+  scale_color_manual(values = okabe_ito[1:6]) +
+  scale_shape_manual(values = c(16, 17, 15, 3, 4, 8)) +
+  scale_x_continuous(breaks = seq(-0.6, 0.8, by = 0.2),
+                     minor_breaks = seq(-0.5, 0.7, by = 0.2),
+                     labels = scales::label_number(accuracy = 0.1)) +
+  scale_y_continuous(breaks = seq(-0.6, 0.6, by = 0.2),
+                     minor_breaks = seq(-0.5, 0.5, by = 0.2),
+                     labels = scales::label_number(accuracy = 0.1)) +
+  coord_fixed() +
+  labs(x = "First principal component", y = "Second principal component",
+       color = NULL, shape = NULL)
+pca_variance <- summary(pca)$importance[2, 1:2]
+```
+:::
+
+```{r pca-figure}
+#| echo: false
+#| fig-width: 6.2
+#| fig-height: 4.4
+pca_plot
+```
+
+Nothing in the computation knows the parts of speech, and the
+`r nrow(grouped)` marked words fall in separate regions: the names, the
+nouns, the determiners,
+the verbs, the pronouns (in two clusters), and the prepositions apart
+from `to`. The two components carry
+`r pct(pca_variance[1] + pca_variance[2])` of the variance of the rows.
+
+### Network form
+
+A word represented as a learned vector is an **embedding**. A bigram
+model written as a neural network learns embeddings directly:
+
+- the input is the previous word as $M$ dummy variables, one of them 1,
+- a hidden layer of $K$ units with the identity activation: since one
+input is 1 and the rest 0, the hidden layer's values are the $K$ weights
+from that word, its embedding, and
+- a softmax output with $M$ units, the next-word probabilities.
+
+```{r embedding-size}
+#| include: false
+K_example <- 50
+```
+
+The network is fit by minimizing the log loss, and the embedding's length
+is the number of hidden units $K$. With $K = `r K_example`$ it has about
+$2 \times `r K_example` \times `r big_math(M)` =
+`r big_math(2 * K_example * M)`$ weights, against
+$`r big_math(M^2)`$ cells in the bigram matrix. Words followed by similar
+words get similar embeddings, as the principal components above give
+words with similar rows similar scores. A context never seen in training
+is still made of words with embeddings, so a model built on embeddings
+can predict from it.
+
+## Attention
+
+### Long-range context
+
+```{r he-position}
+#| include: false
+he_t <- which(passage_words == "he")[1]
+walter_t <- which(passage_words == "walter")[1]
+```
+
+In the passage from *Persuasion*, `he` is word `r he_t` and refers to Sir
+Walter Elliot, `r he_t - walter_t` words earlier:
+
+```{r passage-again}
+#| echo: false
+writeLines(strwrap(paste(passage_words[1:(he_t + 4)], collapse = " "), 72))
+```
+
+The word after `he` depends on who `he` is. The bigram model sees only
+`he`, and the 4-gram model only
+`r code(paste(passage_words[(he_t - 2):he_t], collapse = " "))`.
+
+### Weighted averages
+
+Attention, introduced in the deep learning lecture, gives each word a new
+representation, a weighted average of the representations of the words in
+its context, with weights from a softmax of similarities:
+
+$$
+A_t = \sum_{s \le t} \omega_{ts}\,x_s,
+\qquad
+\omega_{ts} = \frac{e^{x_t^\top x_s}}{\sum_{s' \le t} e^{x_t^\top x_{s'}}},
+$$
+
+where
+
+- $x_s$ is the embedding, a vector, of the word at position $s$,
+- $x_t^\top x_s$, an inner product, measures how similar two embeddings
+are,
+- $\omega_{ts}$ is the weight word $t$ gives word $s$, positive, with the
+weights adding to 1 over the positions $s \le t$, and
+- $A_t$ is the new representation of the word at position $t$, an
+activation, as in the deep learning lecture.
+
+The course has used this kind of weighted average before:
+
+- **KNN** averages the $K$ nearest training responses ($K$ neighbors),
+weight $1/K$ on each and 0 on the rest.
+- The **radial kernel** $\exp\left[-\gamma\sum_j(x_{ij} -
+x_{i'j})^2\right]$ of the support vector machines lecture is large for a
+nearby observation and nearly 0 for a distant one. Kernel regression (not
+taught in this course) averages the training responses with weights
+proportional to it, a softmax of $-\gamma\sum_j(x_{ij} - x_{i'j})^2$.
+
+Attention is the same normalized weighting, with the inner product as the
+similarity and the other words of the text in place of the training
+observations. In a transformer the similarity and the average use three
+learned linear maps of the embeddings (the query, the key and the value).
+
+### Attention weights
+
+Four words of the passage with made-up two-dimensional embeddings, chosen
+so that `walter` and `he` are similar:
+
+```{r attention}
+# Made-up embeddings, one row per word.
+x <- rbind(walter = c(1.0, 0.2), baronetage = c(-0.8, 0.9),
+           there = c(-0.2, -1.0), he = c(0.9, 0.4))
+
+# Similarities of "he" with each word, softmax weights, new representation.
+similarity <- drop(x %*% x["he", ])
+omega <- exp(similarity) / sum(exp(similarity))
+A_he <- colSums(omega * x)
+round(cbind(similarity, weight = omega), 3)
+round(A_he, 3)
+```
+
+`he` gives weight `r fmt(omega[["walter"]], 3)` to `walter`,
+`r fmt(omega[["he"]], 3)` to itself and `r fmt(omega[["there"]], 3)` to
+`there`, so `r fmt(omega[["walter"]] + omega[["he"]], 2)` of its weight
+goes to `walter` and itself, and its new representation,
+$(`r fmt_math(A_he[1], 3)`, `r fmt_math(A_he[2], 3)`)$, is mostly an
+average of those two embeddings. In a trained model the embeddings and
+the maps are estimated, so which words attend to which is learned from
+the text.
+
+### Transformer
+
+A **transformer** stacks layers, each of which
+
+- computes attention at every position, several times in parallel with
+different maps (called heads), and
+- passes each position's result through a small neural network of the
+kind in the first neural network lecture, the same at every position.
+
+Each layer's output is the next layer's input. In a language model a
+position attends only to itself and the positions before it, so that the
+model cannot see the word it is predicting. The last layer's
+representation of position $t$ goes to a softmax over the vocabulary, the
+probabilities of the word at position $t + 1$, and all the weights are
+estimated together by minimizing the log loss with the gradient methods
+of the fitting lecture.
+
+## Training scale
+
+### Pretraining
+
+A large language model is first **pretrained** on a very large collection
+of text by next-token prediction, minimizing the log loss of this lecture
+over subword tokens. It is a transformer with many layers and a very
+large number of weights, fit to text many orders of magnitude longer than
+the six novels here. As with the n-gram models, a more flexible model
+needs more data: the data, the number of weights and the computation are
+increased together, and the held-out log loss has been found to fall
+steadily as they grow.
+
+### Instruction tuning
+
+A pretrained model continues text; it does not, by itself, answer a
+question or follow an instruction. It is then adapted, in two common
+ways. In **instruction tuning**, a kind of fine-tuning, training
+continues on examples of instructions paired with good responses, with
+the same log loss on the response tokens. In **learning from human
+preferences**, people rank several responses to the same prompt, a model
+is fit to predict those rankings, and the language model is adjusted
+toward responses that the fitted model ranks highly.
+
+## Limits
+
+### Plausible text
+
+```{r run-length}
+#| include: false
+n_generated <- 200
+run_length <- 8
+```
+
+A 4-gram model without shrinkage, sampled as the bigram model was:
+
+::: {.callout-note collapse="true"}
+### Code
+```{r generate-4gram}
+#| output: false
+# The 4-gram counts as a lookup from a context to its next words.
+four <- model$counts[[4]]$pair |>
+  group_by(key) |>
+  mutate(p_hat = n_km / sum(n_km)) |>
+  ungroup()
+
+# Sample from the unshrunk 4-gram model, starting from three words; a
+# context never followed by a word in training falls back on the bigram.
+generate_4gram <- function(first, n_words) {
+  out <- ids(first)
+  for (t in (length(out) + 1):n_words) {
+    key <- context_key(out, t, 4)
+    row <- filter(four, key == !!key)
+    if (nrow(row) == 0) {
+      row <- filter(bigram, r == out[t - 1])
+    }
+    out[t] <- row$m[sample.int(nrow(row), 1, prob = row$p_hat)]
+  }
+  vocab[out]
+}
+set.seed(seed)
+generated_4 <- generate_4gram(c("she", "was", "not"), n_generated)
+set.seed(seed)
+generated_2 <- generate_bigram("she", n_generated)
+
+# Share of the runs of run_length words of a text that occur word for
+# word in the training novels.
+runs_of <- function(w) {
+  n <- length(w)
+  do.call(paste, lapply(seq_len(run_length) - 1, function(k) {
+    w[(1 + k):(n - run_length + 1 + k)]
+  }))
+}
+train_runs <- unique(unlist(lapply(train_ids, function(x) {
+  runs_of(vocab[x])
+})))
+verbatim_4 <- mean(runs_of(generated_4) %in% train_runs)
+verbatim_2 <- mean(runs_of(generated_2) %in% train_runs)
+stopifnot(verbatim_4 > verbatim_2, verbatim_4 < 1)
+```
+:::
+
+```{r generated-text}
+#| echo: false
+writeLines(strwrap(paste(generated_4[1:60], collapse = " "), 72))
+```
+
+It reads better than the bigram's output, and it joins runs of words
+copied from the training novels into a text none of them contains.
+Nothing in the log loss rewards a true statement over a likely one. A
+large language model can likewise produce fluent, confident text that is
+false, such as a citation to a paper that does not exist, called
+**hallucination**. One reason is the objective: a model trained to
+produce likely text produces false text wherever false text is likely.
+
+### Memorization
+
+Of the `r run_length`-word runs in `r n_generated` words generated by the
+4-gram model, `r pct(verbatim_4)` occur word for word in the training
+novels, against `r pct(verbatim_2)` for the bigram model: the 4-gram
+model's low training log loss (`r fmt(light$Training[4], 2)` in the Light
+shrinkage tab) is memorization, and its samples reproduce stretches of
+its training text. A large language model can likewise reproduce
+passages of its training text, including private or copyrighted
+material.
+
+### Leakage
+
+::: {.callout-note collapse="true"}
+### Code
+```{r leakage}
+#| output: false
+# The trigram model refit with the validation novel among the training
+# novels, the tuned alphas kept, and its log loss on the validation novel.
+leaked_model <- fit_ngrams(c(train_ids, list(validation_ids)), max_n = 3)
+proper_validation <- held_out$validation[3]
+leaked_validation <- log_loss(word_probs(leaked_model, validation_ids,
+                                         tuned_alphas[1:3])[[3]])
+```
+:::
+
+Refit with *`r validation_book`* among the training novels, the trigram
+model's log loss on *`r validation_book`* is `r fmt(leaked_validation, 3)`
+(perplexity `r big(exp(leaked_validation))`), against
+`r fmt(proper_validation, 3)` (perplexity
+`r big(exp(proper_validation))`) when it was held out; the leaked number
+is close to the trigram's training log loss,
+`r fmt(tuned$Training[3], 3)`. Large language models are compared on
+**benchmarks**, fixed sets of questions with known answers. When a
+benchmark's questions or answers appeared in the pretraining text
+(**contamination**, a form of leakage) the benchmark partly measures
+memorization, and because the pretraining text is very large and often
+not published, contamination can be hard to rule out.
+
+### Calibration
+
+A model is **calibrated** if, among the words where its most probable
+next word (its top choice) has probability about 0.3, the top choice is
+right about 30% of the time. The tabs group the scored words of the
+validation novel by that probability and plot the share of correct top
+choices, for the tuned bigram model and the trigram model with light
+shrinkage ($\alpha = `r light_alpha`$).
+
+::: {.callout-note collapse="true"}
+### Code
+```{r calibration-plot}
+#| output: false
+# The most probable next word and its probability, for each previous word
+# of a shrunk bigram model (alpha given). The candidates are the words
+# seen after the previous word and the 50 most frequent words.
+top_unigram <- order(model$unigram, decreasing = TRUE)[1:50]
+bigram_prob <- function(r, m, alpha) {
+  tibble(r = r, m = m) |>
+    left_join(select(bigram, r, m, n_rm), by = c("r", "m")) |>
+    left_join(distinct(bigram, r, n_r), by = "r") |>
+    mutate(n_rm = replace_na(n_rm, 0), n_r = replace_na(n_r, 0),
+           p = (n_rm + alpha * model$unigram[m]) / (n_r + alpha)) |>
+    pull(p)
+}
+bigram_top <- function(alpha) {
+  bind_rows(select(bigram, r, m),
+            expand_grid(r = seq_len(M), m = top_unigram)) |>
+    distinct() |>
+    mutate(p = bigram_prob(r, m, alpha)) |>
+    group_by(r) |>
+    slice_max(p, n = 1, with_ties = FALSE) |>
+    ungroup()
+}
+
+# The same for the trigram contexts of the validation novel; a word never
+# seen after the two-word context is scored by the bigram, so the
+# bigram's top word is the only other candidate.
+scored <- tibble(r = validation_ids[validation_t - 1],
+                 key = context_key(validation_ids, validation_t, 3),
+                 actual = validation_ids[validation_t])
+trigram_top <- function(alpha_2, alpha_3) {
+  contexts <- distinct(scored, key, r)
+  seen <- inner_join(contexts, select(model$counts[[3]]$pair, key, m),
+                     by = "key")
+  fallback <- left_join(contexts, select(bigram_top(alpha_2), r, m),
+                        by = "r")
+  bind_rows(seen, fallback) |>
+    distinct() |>
+    left_join(model$counts[[3]]$pair, by = c("key", "m")) |>
+    left_join(model$counts[[3]]$context, by = "key") |>
+    mutate(n_km = replace_na(n_km, 0), n_k = replace_na(n_k, 0),
+           p = (n_km + alpha_3 * bigram_prob(r, m, alpha_2)) /
+             (n_k + alpha_3)) |>
+    group_by(key) |>
+    slice_max(p, n = 1, with_ties = FALSE) |>
+    ungroup()
+}
+
+calibration_bigram <- scored |>
+  left_join(select(bigram_top(alpha_2), r, top = m, p_top = p),
+            by = "r")
+calibration_trigram <- scored |>
+  left_join(select(trigram_top(light_alpha, light_alpha), key,
+                   top = m, p_top = p),
+            by = "key")
+
+# Share correct within bins of the top probability; bins with fewer than
+# 100 words are dropped.
+calibration_bins <- function(data) {
+  data |>
+    mutate(bin = cut(p_top, seq(0, 1, by = 0.1))) |>
+    group_by(bin) |>
+    summarise(n = n(), predicted = mean(p_top),
+              correct = mean(top == actual)) |>
+    filter(n >= 100)
+}
+bins_bigram <- calibration_bins(calibration_bigram)
+bins_trigram <- calibration_bins(calibration_trigram)
+
+calibration_plot <- function(bins) {
+  ggplot(bins, aes(x = predicted, y = correct)) +
+    geom_abline(linetype = "dashed", color = "grey40") +
+    geom_line() +
+    geom_point(size = 2.5) +
+    scale_x_continuous(breaks = seq(0, 1, by = 0.2),
+                       minor_breaks = seq(0.1, 0.9, by = 0.2)) +
+    scale_y_continuous(breaks = seq(0, 1, by = 0.2),
+                       minor_breaks = seq(0.1, 0.9, by = 0.2)) +
+    coord_fixed(xlim = c(0, 1), ylim = c(0, 1), expand = FALSE) +
+    labs(x = "Probability of the top choice (bin mean)",
+         y = "Share of top choices correct")
+}
+calibration_bigram_plot <- calibration_plot(bins_bigram)
+calibration_trigram_plot <- calibration_plot(bins_trigram)
+
+# Overall: mean top probability and share correct.
+overall <- function(data) {
+  c(predicted = mean(data$p_top), correct = mean(data$top == data$actual))
+}
+overall_bigram <- overall(calibration_bigram)
+overall_trigram <- overall(calibration_trigram)
+stopifnot(overall_bigram[["correct"]] > overall_bigram[["predicted"]],
+          overall_trigram[["correct"]] < overall_trigram[["predicted"]])
+
+# The trigram's bin just above one half, where contexts seen once in
+# training put about half their probability on one word.
+bin_half <- filter(bins_trigram, bin == "(0.5,0.6]")
+stopifnot(nrow(bin_half) == 1, bin_half$correct < bin_half$predicted)
+```
+:::
+
+::: {.panel-tabset}
+#### Tuned bigram
+```{r calibration-bigram-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.4
+calibration_bigram_plot
+```
+
+#### Trigram, light shrinkage
+```{r calibration-trigram-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.4
+calibration_trigram_plot
+```
+:::
+
+Points above the dashed line are underconfident, points below it
+overconfident. The tuned bigram's top choice has probability
+`r fmt(overall_bigram[["predicted"]], 3)` on average and is right
+`r pct(overall_bigram[["correct"]])` of the time: shrinking toward the
+unigram leaves it underconfident. The lightly shrunk trigram's has
+`r fmt(overall_trigram[["predicted"]], 3)` and is right
+`r pct(overall_trigram[["correct"]])` of the time: overfitting makes it
+overconfident. A two-word context seen once in training puts about half
+its probability on the word that followed it there, and the
+`r big(bin_half$n)` words whose top choice has probability between 0.5
+and 0.6 are predicted correctly `r pct(bin_half$correct)` of the time.
+For a large language model too, neither the confidence of its wording
+nor a stated probability is evidence of correctness until it has been
+checked against held-out data.
+
+### Training text
+
+::: {.callout-note collapse="true"}
+### Code
+```{r he-she}
+#| output: false
+# Next-word probabilities after "he" and after "she", for words that
+# follow one of them at least min_count times in the training novels.
+min_count <- 60
+after <- function(word) {
+  bigram |>
+    filter(r == ids(word)) |>
+    select(m, n_rm, p_hat)
+}
+he_she <- full_join(after("he"), after("she"), by = "m",
+                    suffix = c("_he", "_she")) |>
+  mutate(across(starts_with(c("n_rm", "p_hat")), function(x) {
+    replace_na(x, 0)
+  })) |>
+  filter(n_rm_he + n_rm_she >= min_count, m != M) |>
+  mutate(ratio = p_hat_she / p_hat_he) |>
+  arrange(desc(ratio))
+top_she <- he_she[1, ]
+top_he <- he_she[nrow(he_she), ]
+```
+:::
+
+A model learns the associations in its training text. Among the words
+that follow `he` or `she` at least `r min_count` times in the training
+novels, `she` is followed by `r code(vocab[top_she$m])`
+`r fmt(top_she$ratio, 1)` times as often as `he` is, and `he` by
+`r code(vocab[top_he$m])` `r fmt(1 / top_he$ratio, 1)` times as often as
+`she` is, facts about novels whose central characters are women that the
+model reproduces. A large language model reproduces the associations of
+its training text, including stereotypes about groups of people;
+adaptation after pretraining can reduce some of them.
+
+### Responsible use
+
+For coursework and for work as a data scientist:
+
+- treat the output as a draft to be checked, not as a source: verify
+facts and citations against the sources themselves, and run and test any
+code,
+- give the model nothing private or confidential, such as data you are
+not permitted to share,
+- follow each course's and employer's rules about such tools, and say
+when and how you used one, and
+- you, not the tool, are responsible for the work you hand in, which you
+should be able to explain line by line.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+**Byte-pair encoding** and similar tokenizers learn the subword
+vocabulary by repeatedly merging the most frequent adjacent pair of
+symbols. **Positional encoding** adds information about each token's
+position to its embedding, since attention by itself ignores word order.
+**Scaling laws** describe how the held-out loss falls with the amounts of
+data, weights and computation. **Reinforcement learning from human
+feedback** is a method for learning from human preferences. Judging the
+answers of a large language model, rather than its log loss, is itself
+hard: many responses can be good, and the judge, a person or another
+model, makes errors. The transformer was introduced in Vaswani et al.,
+"Attention is all you need" (2017).
+:::
+
+## Conclusion
+
+A language model is a classifier over the tokens of a fixed vocabulary:
+it predicts the next token from the ones before it with a softmax and is
+trained by minimizing the log loss. It is evaluated by its log loss on
+held-out text, or its perplexity, which compares models only on the same
+tokens. Counting word sequences gives unseen ones probability 0 and an
+infinite log loss; shrinkage toward a simpler model, tuned on validation
+data, fixes it, and the test data are scored once. Longer contexts are more
+flexible: the training loss falls toward memorization while the held-out
+loss stops improving.
+
+Embeddings are learned features that make words used alike similar, as
+hidden units are learned features and principal components summarize a
+matrix in a few directions. Attention gives each word a softmax-weighted
+average of its context, the kind of weighting KNN and kernels use, and a
+transformer stacks such layers. A large language model is a transformer
+pretrained by next-token prediction on a very large amount of text and
+then adapted to follow instructions. Its limits follow from what it is:
+it predicts likely text, not true text; it can memorize its training
+data, so held-out evaluation must be truly held out; its probabilities
+need not be calibrated; and it reproduces the associations of its
+training text.
+
+This lecture closes the course's path through supervised learning, from
+linear and logistic regression through classification, resampling,
+regularization, trees, support vector machines and neural networks: each
+method has been a model, a loss to minimize, a flexibility tuned on
+held-out data, and a test the tuning never saw. The final review
+follows.

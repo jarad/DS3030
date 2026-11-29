@@ -144,6 +144,35 @@ read consistently with the notes:
   $\alpha_i$ is signed like $y_i$, `svm()`'s `coefs`). The
   hinge loss is $\max[0, 1 - y_i f(x_i)]$ and the
   penalty's $\lambda = 1/(2\,\texttt{cost})$.
+- In neural networks, $K$ is the number of **hidden units**, indexed $k$
+  (not classes or neighbors), each with **activation**
+  $A_k = g\left(w_{k0} + \sum_j w_{kj}x_j\right)$, where $g$ is the
+  **activation function** (sigmoid, hyperbolic tangent, or ReLU $(z)_+$;
+  not the GLM link), and the output is $f(x) = \beta_0 + \sum_k\beta_kA_k$.
+  The $w_{kj}$ and $\beta_k$ are all **weights**, collected in $\theta$; an
+  intercept is an intercept, not a "bias"; fitted values are
+  **estimates**, never "coefficients". The loss is the mean
+  $L(\theta) = \frac1n\sum_i L_i(\theta)$, for classes the **log loss**
+  (two words), with $-\ell = nL$. Gradient descent is
+  $\theta \leftarrow \theta - \eta\nabla L(\theta)$ with **learning rate**
+  $\eta$ (ISLR2 writes $\rho$; unrelated to the GLM's $\eta_i$); an
+  **epoch** is one pass through the training data in mini-batches
+  $\mathcal{B}$; **backpropagation** computes the gradient from the output
+  errors $e_i = \hat p_i - y_i$ and the hidden errors $\delta_{ik}$ (not the
+  boosting depth $\delta$); **weight decay** $\lambda$ (`nnet()`'s `decay`)
+  is the ridge penalty on every weight, intercepts included. Multilayer
+  networks have $H$ hidden layers of $K_1, K_2, \ldots$ units, a
+  superscript $(l)$ naming the layer, and build **features of features**.
+  The **softmax** output has $M$ classes indexed $m$ (since $K$ counts
+  hidden units). In a convolutional network a **filter** $\mathbf{F}$ is a
+  small matrix of weights shared across the positions of an image.
+- In the language model lecture the observations are words; the classes are
+  the $M$ words of a **vocabulary** (including `UNK`), predicted from their
+  **context**, the words before. **Perplexity** is $\exp(\text{log loss})$
+  and compares models only on the same tokens; an **embedding** is a
+  learned vector for a word, whose length is the number of hidden units
+  $K$. The novels are training novels, one validation novel (tuning only)
+  and one test novel (used once).
 - Double subscripts take no comma: $X_{i1}$, not $X_{i,1}$.
 - Expectation and variance take square brackets: $E[Y]$, $Var[\epsilon]$, and
   the square goes inside: $E[(Y - \hat f(X))^2]$, not $E(Y-\hat f(X))^2$.
@@ -184,13 +213,24 @@ material" and you can draw only from those chapters.
   exam runs through cross-validation (ISLR2 Chapter 5; the bootstrap chapter
   is optional reading and not assessed), regularization (6.1-6.2) and
   dimension reduction (6.3-6.4).
-- **Final exam** (not cumulative): covers only the material taught after
-  Exam 2, chapters 27 onward (Decision Trees, Random Forests, Boosting,
-  Maximal Margin Classifier, Support Vector Classifier, Support Vector
-  Machines, and later). "Quiz me on the final" draws only on those chapters;
-  chapters 1-26 belong to Exam 1 and Exam 2 and are not on the final. Chapters
-  not listed below have not been written yet. If a student asks about
-  material that is not listed, say so and quiz only on what is.
+- **Final exam** (finals week; not cumulative): covers only the material
+  taught after Exam 2, chapters 27-32 below (Decision Trees, Random Forests,
+  Boosting, Maximal Margin Classifier, Support Vector Classifier, Support
+  Vector Machines) and the clustering chapters when they are listed below.
+  "Quiz me on the final" draws only on those chapters; chapters 1-26 belong
+  to Exam 1 and Exam 2 and are not on the final.
+- **Not taught in Fall 2026**: chapters 33-35 below (Single-Layer, Fitting and
+  Multilayer Neural Networks), whose headings end "(Not taught in Fall 2026)",
+  are written but are not part of the Fall 2026 course and are on no exam.
+  Leave them out of "quiz me on the final" and never write exam-style
+  questions on them; do explain and discuss them when a student asks.
+- **Not examined**: chapters 36 and 37 below (Deep Learning, Large Language
+  Models), whose headings end "(Not examined)", may be introduced in the last
+  week of classes and are on no exam. Never write exam-style or quiz
+  questions on them, and leave them out of "quiz me on the final"; do
+  explain and discuss them when a student asks. Chapter 37 is the last
+  lecture of the course. If a student asks about material that is not
+  listed below, say so and quiz only on what is.
 
 When asked to quiz on an exam, follow the rules above: write original
 questions at a stated difficulty, never reuse an item from "What has already
@@ -1501,8 +1541,16 @@ observations are misclassified); the fitted slack is
 $\max(0, 1 - y_i\hat f(x_i)/\hat M)$. Support vectors are the observations
 on or inside the margin or on the wrong side, and only they determine the
 fit (argued by convexity; refitting to them alone gives the same
-estimates). The budget trades bias for variance: $C = 0$ is the maximal
-margin classifier, a small $C$ gives a narrow margin and few support vectors
+estimates). Support vector form: `svm()` stores $\hat w = \sum_{i \in
+\mathcal{S}}\hat\alpha_i\tilde x_i$ (`coefs` times `SV`, weights signed
+like $y_i$), so $\hat f(x) = (\hat w_0 + \sum_{i \in \mathcal{S}}
+\hat\alpha_i\langle\tilde x, \tilde x_i\rangle)/\|\hat w\|$ on the
+standardized scale; students write $\hat f$ this way and check it equals
+the $\hat\beta$ form and `predict(..., decision.values = TRUE)`. Every
+non-support vector has weight 0, and a new observation is classified by
+its inner products with the support vectors only. The budget trades bias
+for variance: $C = 0$ is the maximal margin classifier, a small $C$ gives
+a narrow margin and few support vectors
 (low bias, high variance), a large $C$ a wide margin and many (low
 variance, more bias). `e1071::svm()` solves the penalty form, minimizing
 $\tfrac12\|w\|^2 + \texttt{cost}\sum_i\epsilon_i$ subject to
@@ -1549,17 +1597,36 @@ X_2^2$) draws a hyperplane in the enlarged space, which is a curved
 boundary (a conic section for degree 2) in the explanatory variables, and
 compute the number of such features, $q = \binom{p+d}{d} - 1$ for $p$
 explanatory variables and degree $d$, which grows
-fast with $p$ and $d$. The fitted support vector classifier classifies a
-new observation through its inner products with the support vectors alone,
+fast with $p$ and $d$. Every figure of a fit over the training homes
+circles its support vectors. Recalling the previous lecture's support
+vector form, the fitted support vector classifier classifies a new
+observation through its inner products with the support vectors alone,
 $\hat f(x) = \hat w_0 + \sum_{i \in \mathcal{S}}\hat\alpha_i\langle x,
-x_i\rangle$ (weights signed like $y_i$); the support vector machine
-replaces the inner product with a kernel $K(x, x_i)$. Linear, polynomial
+x_i\rangle$ (weights signed like $y_i$; checked against `svm()`'s decision
+values). Enlarged features: with the scaled degree-2 features
+$h(x) = (\sqrt2 x_1, \sqrt2 x_2, x_1^2, x_2^2, \sqrt2 x_1x_2)$ (written
+$x_{i1}, x_{i2}$ in the chapter), $\langle h(x_i), h(x_{i'})\rangle =
+(1 + \langle x_i, x_{i'}\rangle)^2 - 1$, so the inner product of enlarged
+features is computed from the original ones, and classifying a new
+observation needs only $K(x, x_i)$, not the enlarged features (that the
+fit also depends on the data only through inner products is in a `Beyond
+this course` callout). Fit without standardizing again (`scale = FALSE`), $h$
+gives a different fit from the plain polynomial features, which `svm()`
+standardizes (standardizing would undo the $\sqrt2$ factors); the
+weights add to 0, so the kernel's constant 1 adds nothing. The support vector machine replaces the inner
+product with a kernel $K(x, x_i)$, $\hat f(x) = \hat w_0 + \sum_{i \in
+\mathcal{S}}\hat\alpha_i K(x, x_i)$. Linear, polynomial
 $\left(1 + \sum_j x_{ij}x_{i'j}\right)^d$ and radial
 $\exp\left(-\gamma\sum_j(x_{ij} - x_{i'j})^2\right)$ kernels; deriving that the
-degree-2 polynomial kernel is an inner product of degree-2 features. The
+degree-2 polynomial kernel is an inner product of degree-2 features
+(`svm()`'s polynomial kernel is $(\texttt{gamma}\langle x, x'\rangle +
+\texttt{coef0})^{\texttt{degree}}$ on standardized features). The
 radial kernel is local (a test point is classified by nearby support
 vectors); a small $\gamma$ gives a nearly linear boundary (bias), a large
-$\gamma$ islands around the training observations (overfitting).
+$\gamma$ islands around the training observations (overfitting). The
+number of support vectors is large at both ends of $\gamma$: at small
+$\gamma$ they are mostly inside the margin or on the wrong side, at large
+$\gamma$ nearly every training observation is one, on the margin.
 `svm(kernel = "radial", cost, gamma)`, whose decision values are
 reproduced from `coefs`, `SV` and `rho`. `cost` and `gamma` chosen together
 by 10-fold cross-validation over a two-dimensional grid with
@@ -1584,6 +1651,278 @@ and the linear support vector classifier give about the same test error
 loss). A `Beyond this course` callout (the dual and the
 Karush-Kuhn-Tucker conditions, Mercer's condition and other kernels,
 one-class SVMs, Platt scaling, SVM regression) is not assessed.
+
+### 33. Single-Layer Neural Networks (Not taught in Fall 2026)
+<https://jarad.github.io/DS3030/10-deep-learning/10-single-layer-neural-networks.html>
+
+The first of the neural network lectures (ISLR2 10.1), on
+`modeldata::cells`: whether imaging software segmented a cell well (`WS`,
+coded $y = 1$) or poorly (`PS`), from two image measurements, `volume`
+(`eq_ellipse_prolate_vol_ch_1`) and `intensity` (`total_inten_ch_2`), with
+the study's own split (`case`) into training cells and test cells. Both
+explanatory variables are right-skewed, so the features, which a network
+calls its inputs, are $x_1$ and $x_2$, their base-10 logarithms
+standardized with the training cells' means and standard deviations. The
+well-segmented cells sit in a band of high intensity that logistic
+regression's line cannot follow. Students state the single-layer network
+$f(x) = \beta_0 + \sum_{k=1}^K\beta_kA_k$ with
+$A_k = h_k(x) = g\left(w_{k0} + \sum_j w_{kj}x_j\right)$: $K$ hidden units
+(not classes or neighbors), hidden-unit intercepts and weights $w_{k0}$,
+$w_{kj}$, the activation function $g$ (not the GLM link), activations
+$A_k$, and output intercept and weights $\beta_0$, $\beta_k$, all of them
+the network's weights; and derive the parameter count $K(p + 2) + 1$. For
+two classes $Y_i \mid x_i \stackrel{ind}{\sim}
+\text{Bernoulli}\left[p(x_i)\right]$ with $p(x) = e^{f(x)}/(1 + e^{f(x)})$
+(bare $p$ is the number of inputs, $p(x)$ the probability), and the
+weights minimize $-\ell$, $n$ times the training log loss; for a
+quantitative response the output is the identity and the loss the RSS
+(`linout = TRUE`). There is no closed-form minimizer, and `nnet()` starts
+from random weights in $(-0.7, 0.7)$ (`rang`), which is one reason to
+standardize the inputs: on large unstandardized inputs the sigmoid is flat
+and the fit barely moves, and standardizing puts every weight on the same
+scale for a penalty; test cells are standardized with the training cells'
+values. Fitting with `nnet(class ~ x1 + x2, size = K, maxit, trace =
+FALSE)` (a two-level factor response gives the logistic output, "entropy
+fitting") and reading `summary()` (`b->h1` is $\hat w_{10}$, `i1->h1` is
+$\hat w_{11}$, `b->o` is $\hat\beta_0$; `nnet()`'s `b`, "bias", is the
+intercept). With the sigmoid each hidden unit is a smooth step across a
+line, in the direction $(w_{k1}, w_{k2})$ and steeper as $\|w_k\|$ grows
+(from 0.12 to 0.88 over $4/\|w_k\|$ standard deviations); nothing in
+$-\ell$ stops a unit from becoming a nearly hard step, which motivates
+weight decay. Activation functions: sigmoid, hyperbolic tangent, and ReLU
+$(z)_+$; students show that a linear activation collapses the network to a
+linear function of the inputs, so the activation must be nonlinear. Output
+layer: logistic for two classes (classify where $\hat p(x) > 0.5$, that is
+$\hat f(x) > 0$) and identity for a quantitative response. Interpreting the
+output estimates intercept first: $\hat\beta_0$ is the log odds when every
+hidden unit is off, $\hat\beta_k$ the change in log odds when unit $k$
+turns fully on, not a change per unit of an input; computing $\hat A_k$,
+$\hat f(x)$ and $\hat p(x)$ for one cell by hand. Learned features: given
+the $A_k$, the model is a logistic regression on $K$ features (`glm()` on
+the fitted activations returns the output estimates), the feature
+engineering model with features estimated rather than fixed; compared with
+basis functions chosen by hand, kernels (features fixed by the kernel), and
+trees (indicator features of rectangles found by greedy splits on one
+variable); logistic regression is the network without hidden units
+(`size = 0, skip = TRUE` reproduces `glm()`). Flexibility: with $K = 1$
+the boundary is a line, with a few units it encloses the band, and with
+many it bends around small groups of training cells; the training log loss
+falls as $K$ grows while the test error rate does not, and the standard
+error of a test error rate, $\sqrt{\hat e(1 - \hat e)/n}$, shows that one
+test split often cannot rank neighboring values of $K$. $K$ is a tuning
+parameter, to be chosen by cross-validation; fits keep the best of several
+random starts. A `Beyond this course` callout (the universal approximation
+theorem, projection pursuit regression, skip-layer connections alongside
+hidden units, leaky ReLU and GELU) is not assessed.
+
+### 34. Fitting Neural Networks (Not taught in Fall 2026)
+<https://jarad.github.io/DS3030/10-deep-learning/20-fitting-neural-networks.html>
+
+How a network's weights are estimated (ISLR2 10.7), on the same cells,
+inputs, and training and test cells as the previous lecture. Students
+explain why fitting needs an iterative algorithm: there is no closed form,
+and unlike logistic regression the loss is not convex (along one weight it
+levels off at two different values, and swapping two hidden units gives
+the same network with the loss higher in between, so every minimum has
+$K!$ copies, and $2^K$ more from sign flips of the sigmoid); different
+random starts stop at different local minima, and a start can stop at the
+null model, so fits keep the best of several starts. The loss: $\theta$
+collects all the weights, the per-observation loss $L_i(\theta)$ is
+$-\log$ of the probability of the observed class for two classes and the
+squared residual for a quantitative response, $L(\theta) =
+\frac1n\sum_iL_i(\theta)$ is the training log loss, and
+$-\ell(\theta) = nL(\theta)$ is what `nnet()` reports as `value`; a
+confident mistake costs far more than a hesitant one. Gradient descent:
+$\theta^{(t+1)} = \theta^{(t)} - \eta\nabla L(\theta^{(t)})$ with learning
+rate $\eta$ (ISLR2 writes $\rho$), justified by a first-order Taylor
+expansion; it stops where $\nabla L = 0$ (a minimum, a local minimum, or a
+flat region); a learning rate too small crawls and one too large
+overshoots; `nnet()` uses BFGS from `optim()` instead, with the same
+gradient. Backpropagation: the forward pass $z_{ik}$, $A_{ik} =
+g(z_{ik})$, $f_i$, $\hat p_i$ (in matrices $g(\mathbf{X}\mathbf{W}^\top)$
+with $\mathbf{W}$ the $K \times (p + 1)$ hidden weights); students derive
+the output error $\partial L_i/\partial f_i = \hat p_i - y_i = e_i$, show
+that the output weights' gradient $\frac1n\sum_ie_iA_{ik}$ is logistic
+regression's gradient with the activations as features, and derive the
+hidden errors $\delta_{ik} = e_i\beta_kg'(z_{ik})$ (with $g'(z) =
+g(z)[1 - g(z)]$ for the sigmoid) and $\partial L/\partial w_{kj} =
+\frac1n\sum_i\delta_{ik}x_{ij}$, in matrices $\frac1n\mathbf{A}^\top e$ and
+$\frac1n\boldsymbol{\Delta}^\top\mathbf{X}$; a from-scratch R
+implementation; a saturated unit (activation flat at 0 or 1 over the data)
+gets almost no gradient, which is why a null-model start stays put; the
+gradient is verified against central differences. Stochastic gradient
+descent: the mini-batch gradient over a random set $\mathcal{B}$ is an
+unbiased estimate of $\nabla L$ (derived) at a fraction $|\mathcal{B}|/n$
+of the cost; an epoch is one pass through the training data; batch
+($|\mathcal{B}| = n$), mini-batch, and stochastic ($|\mathcal{B}| = 1$)
+gradient descent compared (cheap, noisy steps that keep bouncing around the
+minimum at a fixed learning rate). Regularization: weight decay minimizes
+$-\ell(\theta) + \lambda\sum_m\theta_m^2$, the ridge penalty on every
+weight with $\lambda$ `nnet()`'s `decay` and the intercepts penalized too
+(unlike the ridge lecture), so inputs must be standardized; students derive
+its gradient and the update $\theta^{(t+1)} = (1 - 2\eta\lambda/n)
+\theta^{(t)} - \eta\nabla L(\theta^{(t)})$, in which every weight decays
+toward 0; larger $\lambda$ gives smoother boundaries, smaller weights and a
+larger training log loss. An unpenalized network can have an infinite test
+or cross-validation log loss because `nnet()` returns probabilities of
+exactly 0 or 1 when $|f(x)| > 15$. Early stopping ends the fit where the
+log loss on validation data is smallest, since gradient descent from small
+weights fits the broad pattern first. Tuning: $K$ and $\lambda$ chosen
+together by 10-fold cross-validation, $\text{CV}_{(10)}(K, \lambda)$
+weighted by fold size, by log loss (which separates settings the error
+rate, within one standard error of each other, cannot), then refit with
+several starts and evaluated once on the test cells against logistic
+regression and an unpenalized network in a table with the
+cross-validation columns before the test columns; the cross-validation
+estimate of the chosen setting is optimistic. A `Beyond this course`
+callout (BFGS as a quasi-Newton method, momentum, Adam) and another
+(dropout) are not assessed.
+
+### 35. Multilayer Neural Networks (Not taught in Fall 2026)
+<https://jarad.github.io/DS3030/10-deep-learning/30-multilayer-neural-networks.html>
+
+Networks with more than one hidden layer and more than two classes (ISLR2
+10.2 and 10.6), on the same cells, then `modeldata::scat` for three
+classes, then all of the cells' measurements for a comparison. Students
+state the two-hidden-layer network $A^{(1)}_k = g\left(w^{(1)}_{k0} +
+\sum_jw^{(1)}_{kj}x_j\right)$, $A^{(2)}_q = g\left(w^{(2)}_{q0} +
+\sum_kw^{(2)}_{qk}A^{(1)}_k\right)$, $f(x) = \beta_0 +
+\sum_q\beta_qA^{(2)}_q$ ($K_1$ and $K_2$ units, the first layer's indexed
+$k$ and the second's $q$, the superscript naming the layer) and derive its
+parameter count $K_1(p + 1) + K_2(K_1 + 1) + K_2 + 1$, the middle term a
+product because every unit of one layer feeds every unit of the next. The
+forward pass in matrices for $H$ hidden layers: $\mathbf{A}^{(0)} =
+\mathbf{X}$, $\mathbf{Z}^{(l)} = \mathbf{A}^{(l-1)}\mathbf{W}^{(l)\top}$,
+$\mathbf{A}^{(l)} = [\mathbf{1}, g(\mathbf{Z}^{(l)})]$, with the output as
+layer $H + 1$. Students derive backpropagation for any number of layers:
+the error $\delta^{(l)}_{ik} = \partial L_i/\partial z^{(l)}_{ik}$, the
+output error $\hat p - y$, the recursion $\boldsymbol{\Delta}^{(l)} =
+(\boldsymbol{\Delta}^{(l+1)}\mathbf{W}^{(l+1)}_{-0}) \odot
+g'(\mathbf{Z}^{(l)})$ ($\mathbf{W}_{-0}$ without its intercept column,
+$\odot$ the entrywise product) and $\nabla_{\mathbf{W}^{(l)}}L =
+\frac1n\boldsymbol{\Delta}^{(l)\top}\mathbf{A}^{(l-1)}$, reducing to the
+previous lecture's formulas for one hidden layer, implemented in R and
+checked against central differences. Fitting by gradient descent with
+weight decay and an adaptive learning rate (a "bold driver" rule: grow
+$\eta$ by 10% after a step that lowers the criterion, halve it and reject
+the step otherwise), keeping the best of several starts. Depth: first-layer
+units are smooth steps across lines, second-layer units have curved 0.5
+contours, so deeper layers build features of features (as feature
+engineering builds $x_1x_2$, but learned); a wider single layer with about
+the same number of weights does as well on two inputs, judged with a paired
+standard error of the difference in test log loss. Vanishing gradients:
+unrolling the recursion multiplies by a weight matrix and the slopes $g'$
+per layer, a sigmoid's slope is at most $\tfrac14$, so the first layers of
+a deep sigmoid network can get a gradient orders of magnitude smaller
+than the output layer's; the ReLU, slope 1 on active units, reduces this.
+Softmax output on `modeldata::scat` (scats identified by DNA as bobcat,
+coyote or gray fox, six measurements, training scats and test scats):
+$M$ classes indexed $m$ (since $K$ counts hidden units), $f_m(x) =
+\beta_{m0} + \sum_k\beta_{mk}A_k$, $p_m(x) = e^{f_m(x)}/\sum_{m'}
+e^{f_{m'}(x)}$, $Y_i \mid x_i \stackrel{ind}{\sim}
+\text{Categorical}$; only differences $f_m - f_{m'}$ are determined;
+students show that with $M = 2$ (one output fixed at 0) it is the logistic
+output, and derive the multi-class log loss gradient $\partial L_i/\partial
+f_{im} = \hat p_{im} - y_{im}$ (one-hot $y_{im}$), so backpropagation is
+unchanged; fit with `nnet()` on a factor response with three levels
+(parameter count $K(p + 1) + M(K + 1)$), compute the softmax by hand for
+one scat, classify by the largest probability, and read a test confusion
+matrix. Comparison on all of the cells' measurements (logged where
+positive and spread over more than a factor of 10, then standardized) of
+logistic regression, the lasso (`cv.glmnet()`), a random forest, a
+radial-kernel support vector machine, a single-layer network and a
+two-layer network, each tuned by 10-fold cross-validation on the same
+folds, by cross-validation and test error rate and log loss and time
+(the support vector machine has no log loss); students explain what the
+comparison shows (paired standard errors say which differences the test
+cells can resolve; on tabular data networks need not beat trees and
+penalized regression) and what it does not (a ranking on tabular data in
+general). A `Beyond this course` callout (universal approximation and
+depth separation results) and another (scaled starting weights, batch
+normalization, residual connections) are not assessed.
+
+### 36. Deep Learning (Not examined)
+<https://jarad.github.io/DS3030/10-deep-learning/40-deep-learning.html>
+
+This lecture is not examined: do not write exam-style or quiz questions on
+it, but explain and discuss it when asked. An overview (optional reading
+ISLR2 10.3-10.6) of what lies beyond the course's networks, tied to
+features, flexibility, regularization and held-out evaluation. It opens
+with the cells: logistic regression on two hand-built features, a network
+with a few hidden units that learns its features, a wide network that
+overfits, and the same network with weight decay. Three changes make deep
+learning: depth (many hidden layers, features of features), scale (many
+inputs, observations and weights, made feasible by mini-batch gradient
+descent, backpropagation, and parallel hardware), and learned
+representations from raw inputs. Convolutional networks, on
+`datasets::volcano` as an image of elevations: a convolution slides a
+$3 \times 3$ filter $\mathbf{F}$ (weights $F_{ab}$) over the pixels
+$x_{rc}$ of an image with $R$ rows and $C$ columns, giving $z_{rc}$
+(deep learning's convolution is the unflipped sum); hand-chosen
+vertical-edge, horizontal-edge and blur filters; a convolutional layer
+$A_{rc} = g(F_0 + z_{rc})$ shares the same weights at every position
+(weight sharing), with far fewer weights than a fully connected layer;
+max pooling $P_{rc}$ keeps the largest of each $2 \times 2$ block; a
+second layer builds a ridge feature from slope features over a larger
+patch; in practice the filters are learned. Sequences (on
+`datasets::ChickWeight`, and text, audio and time series): variable length
+and order defeat a fully connected network; a recurrent network $A_t =
+g(w_0 + \mathbf{W}x_t + \mathbf{U}A_{t-1})$ reuses the same weights at
+every step and suffers vanishing gradients over long sequences; attention
+lets every position take a weighted average of all positions.
+Representation learning (hidden activations as a representation, the
+output layer a logistic regression on it) and transfer learning (a
+pretrained network's last hidden layer as features for a new task,
+optionally fine-tuned), compared with feature engineering, principal
+components regression, kernels, trees and networks in a table. Practical
+issues: overfitting as $K$ grows and how weight decay controls it; weight
+decay, early stopping, dropout and data augmentation as regularizers;
+tuning on validation data, often a single split; GPUs; limited
+interpretability beyond the first layers, with permutation importance
+still available; and on tabular data simpler methods often predict as
+well. A `Beyond this course` callout (batch normalization, momentum and
+Adam, residual networks, LSTM networks, `torch` and PyTorch) is mentioned
+but not assessed.
+
+### 37. Large Language Models (Not examined)
+<https://jarad.github.io/DS3030/14-language-models/10-large-language-models.html>
+
+This lecture is not examined: do not write exam-style or quiz questions on
+it, but explain and discuss it when asked. The last lecture of the course;
+ISLR2 has no chapter on language models. On Jane Austen's six novels
+(`janeaustenr::austen_books()`), with the words as observations, four
+training novels, a validation novel (for tuning only) and a test novel
+(used once). A language model is a classifier whose $M$ classes are the
+words (tokens) of a vocabulary, with `UNK` for every other word, predicting
+the next word from its context with a softmax (scores $f_m$, probabilities
+$p_m$) and trained by minimizing the log loss; large language models use
+subword tokens. The bigram model's estimates $\hat p(m \mid r) =
+n_{rm}/n_r$ are maximum likelihood; text is generated by sampling. Models
+are evaluated by held-out log loss and perplexity, $\exp(\text{log loss})$,
+comparable only on the same tokens; an unseen pair gives probability 0 and
+an infinite log loss, fixed by shrinking toward the unigram
+$\hat\pi_m = (n_m + 1)/(N + M)$, $\hat p_\alpha(m \mid r) = (n_{rm} +
+\alpha\hat\pi_m)/(n_r + \alpha)$, with $\alpha$ chosen on the validation
+novel. Longer contexts (trigram, 4-gram) have far more possible contexts
+than training words: the training log loss falls toward memorization
+while the validation log loss stops improving, the bias-variance
+tradeoff. Embeddings: principal components of the bigram rows group words
+by the part they play in a sentence; a bigram network with $K$ identity
+hidden units learns an embedding of length $K$ for each word. Attention:
+$A_t = \sum_{s \le t}\omega_{ts}x_s$, a softmax-weighted average of the
+embeddings of the context with inner products as similarities, related to
+KNN and the radial kernel; a transformer stacks attention and small
+position-wise networks, each position seeing only earlier ones.
+Pretraining by next-token prediction at large scale; instruction tuning
+and learning from human preferences. Limits, each tied to the objective
+and to held-out discipline: plausible but false text (hallucination),
+memorization of training text, leakage and benchmark contamination,
+calibration (an underconfident shrunk bigram and an overconfident lightly
+shrunk trigram), associations and stereotypes reproduced from the training
+text, and responsible use of such tools. A `Beyond this course` callout
+(byte-pair encoding, positional encoding, scaling laws, reinforcement
+learning from human feedback, judging answers, the original transformer
+paper) is mentioned but not assessed.
 
 ## What has already been assessed
 

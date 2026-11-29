@@ -1,0 +1,1850 @@
+# Fitting Neural Networks
+
+[Slides for this lecture](20-fitting-neural-networks_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+library("nnet")
+theme_set(theme_bw())
+
+# The chapter's seed, the date the file was created; set before every fit
+# or run that starts from random weights or draws random batches.
+seed <- 20261120
+set.seed(seed)
+
+# Printed output wraps at 80 characters, with fixed rather than scientific
+# notation for small numbers.
+options(width = 80, scipen = 4)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits)
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A large number with a thousands separator, for prose.
+big <- function(x) {
+  format(round(x), big.mark = ",", scientific = FALSE, trim = TRUE)
+}
+
+# A number in LaTeX scientific notation, for use inside $...$.
+sci_math <- function(x, digits = 1) {
+  exponent <- floor(log10(abs(x)))
+  mantissa <- x / 10^exponent
+  paste0(formatC(mantissa, format = "f", digits = digits),
+         " \\times 10^{", exponent, "}")
+}
+
+# Color-blind-friendly (Okabe-Ito) colors and distinct shapes per class.
+class_colors <- c(PS = "#E69F00", WS = "#0072B2")
+class_shapes <- c(PS = 16, WS = 17)
+
+# Mean log loss of probabilities p_hat of the class coded 1, for responses
+# y coded 0 or 1: minus the mean log of the probability of the observed
+# class.
+prob_log_loss <- function(p_hat, y) {
+  -mean(log(ifelse(y == 1, p_hat, 1 - p_hat)))
+}
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **explain** why the weights of a neural network are estimated by an
+iterative algorithm, from the shape of its loss (no closed-form minimizer,
+not convex, several local minima and flat regions), and why fits use
+several random starts,
+- **write** the per-observation loss of a network, the log loss for a
+two-class response and the squared residual for a quantitative one, and
+the gradient descent update $\theta \leftarrow \theta - \eta\nabla
+L(\theta)$, and **explain** what a learning rate that is too small or too
+large does to it,
+- **derive** the gradient of the log loss of a single-layer network by
+backpropagation, **show** that its output-layer part is the logistic
+regression gradient with the activations as features, and **verify** it
+against a numerical gradient,
+- **compare** batch, mini-batch, and stochastic gradient descent, and
+**define** an epoch,
+- **explain** weight decay as the ridge penalty on a network's weights,
+**derive** its gradient, and **explain** early stopping as regularization,
+- **tune** the number of hidden units $K$ and the weight decay $\lambda$ by
+10-fold cross-validation with `nnet()`, and **evaluate** the tuned network
+against logistic regression by test error rate and test log loss.
+:::
+
+This is the second of five lectures on neural networks. The previous
+lecture fit single-layer networks with `nnet()` and left the minimization of
+the loss to it. This lecture opens that minimization: why it needs an
+algorithm, gradient descent and the gradient it follows, computed by
+backpropagation, and the penalties and stopping rules that keep a flexible
+network from overfitting. The reading is ISLR2 Section 10.7.
+
+## Cell segmentation
+
+**Question.** As in the previous lecture: can two measurements of a cell's
+outline tell whether imaging software segmented the cell well, and now, how
+are the weights of a network that answers it estimated?
+
+**Data.** The cells of the previous lecture, `modeldata::cells`, with the
+study's own training cells and test cells. The inputs are $x_1$ and $x_2$,
+the base-10 logarithms of a cell's ellipsoid volume and of its channel 2
+total intensity, standardized with the training cells' means and standard
+deviations. A cell is coded $y_i = 1$ when it is well segmented (`WS`) and
+$y_i = 0$ when it is poorly segmented (`PS`).
+
+::: {.callout-note collapse="true"}
+### Code
+```{r cells}
+#| output: false
+# Two explanatory variables, and the study's training and test cells.
+cells <- modeldata::cells |>
+  select(case, class,
+         volume = eq_ellipse_prolate_vol_ch_1,
+         intensity = total_inten_ch_2)
+train <- filter(cells, case == "Train")
+test <- filter(cells, case == "Test")
+
+# Means and standard deviations of the logs among the training cells.
+log_train <- log10(train[c("volume", "intensity")])
+center_train <- colMeans(log_train)
+s_train <- sapply(log_train, sd)
+
+# The inputs: standardized base-10 logs, with the training cells' values.
+add_x <- function(data) {
+  mutate(data,
+         x1 = (log10(volume) - center_train[["volume"]]) /
+           s_train[["volume"]],
+         x2 = (log10(intensity) - center_train[["intensity"]]) /
+           s_train[["intensity"]])
+}
+train <- add_x(train)
+test <- add_x(test)
+
+# The figures are drawn in the base-10 logs, labeled in the original
+# units: volume at 1-2-5 values, intensity at powers of 10 with minor lines
+# midway in log space.
+volume_breaks <- c(50, 100, 200, 500, 1000, 2000, 5000)
+intensity_breaks <- 10^(0:5)
+x_scale <- scale_x_continuous(breaks = log10(volume_breaks),
+                              minor_breaks = NULL,
+                              labels = scales::label_comma()(volume_breaks))
+y_scale <- scale_y_continuous(breaks = log10(intensity_breaks),
+                              minor_breaks = seq(0.5, 5.5, by = 1),
+                              labels = scales::label_comma()(
+                                intensity_breaks))
+x_limits <- log10(c(55, 7500))
+y_limits <- log10(c(0.7, 6e5))
+stopifnot(between(range(log10(cells$volume)), x_limits[1], x_limits[2]),
+          between(range(log10(cells$intensity)), y_limits[1],
+                  y_limits[2]))
+
+# The cells' axes: one standard deviation of each log the same length; the
+# legend in the empty lower-right corner.
+cell_base <- function() {
+  ggplot(mapping = aes(x = log10(volume), y = log10(intensity))) +
+    x_scale +
+    y_scale +
+    coord_fixed(ratio = s_train[["volume"]] / s_train[["intensity"]],
+                xlim = x_limits, ylim = y_limits, expand = FALSE) +
+    scale_color_manual(values = class_colors) +
+    scale_shape_manual(values = class_shapes) +
+    labs(x = "Ellipsoid volume (log scale)",
+         y = "Channel 2 total intensity (log scale)",
+         color = "Class", shape = "Class") +
+    theme(legend.position = "inside",
+          legend.position.inside = c(0.97, 0.03),
+          legend.justification = c(1, 0))
+}
+
+# The points on top of any regions or lines drawn before them.
+cell_points <- function(data = train) {
+  geom_point(data = data, aes(color = class, shape = class),
+             size = 1.1, alpha = 0.8)
+}
+
+cell_plot <- cell_base() +
+  cell_points()
+
+# A grid evenly spaced in the logs, covering the plot, fine enough to
+# resolve the narrow regions of networks with hard steps.
+grid <- expand_grid(
+  log_volume = seq(x_limits[1], x_limits[2], length.out = 800),
+  log_intensity = seq(y_limits[1], y_limits[2], length.out = 800)
+) |>
+  mutate(volume = 10^log_volume,
+         intensity = 10^log_intensity) |>
+  add_x()
+
+# A fit's WS region shaded, its boundary p = 0.5 drawn, cells on top.
+region_plot <- function(p_grid, data = train) {
+  grid_fit <- mutate(grid, p_hat = p_grid)
+  cell_base() +
+    geom_raster(data = grid_fit,
+                aes(x = log_volume, y = log_intensity,
+                    fill = p_hat > 0.5),
+                alpha = 0.35) +
+    scale_fill_manual(values = c(`FALSE` = "transparent",
+                                 `TRUE` = "grey55"),
+                      guide = "none") +
+    geom_contour(data = grid_fit,
+                 aes(x = log_volume, y = log_intensity, z = p_hat),
+                 breaks = 0.5, color = "black") +
+    cell_points(data)
+}
+
+# The response coded 0 or 1, for the training and test cells.
+y_train <- as.numeric(train$class == "WS")
+y_test <- as.numeric(test$class == "WS")
+
+# Error rate and log loss of a fitted model on a set of cells.
+error_of <- function(fit, data) {
+  mean(predict(fit, data, type = "class") != data$class)
+}
+log_loss_of <- function(fit, data) {
+  p_hat <- drop(predict(fit, data))
+  prob_log_loss(p_hat, as.numeric(data$class == "WS"))
+}
+```
+:::
+
+```{r cell-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+cell_plot
+```
+
+The `r big(nrow(train))` training cells are the points; the well-segmented
+cells (triangles) sit in a band of high intensity that a line cannot
+follow, and the previous lecture's network with $K = 3$ hidden units
+enclosed the band. That fit, again:
+
+```{r nnet-fit}
+# The previous lecture's network: K = 3 hidden units, from random weights.
+set.seed(seed)
+fit <- nnet(class ~ x1 + x2, data = train, size = 3, maxit = 2000,
+            trace = FALSE)
+fit$value / nrow(train)
+```
+
+`fit$value` is the minimized negative log-likelihood, $-\ell$, so divided
+by $n = `r nrow(train)`$ it is the training log loss,
+`r fmt(fit$value / nrow(train), 3)`. Everything below is about how
+`nnet()` got there.
+
+## Fitting problem
+
+The data are the training cells of the first figure, and the network is
+the $K = 3$ fit to them above.
+
+### No closed form
+
+Collect all of a network's weights, the $w_{kj}$ and the $\beta_k$, into
+one vector $\theta$; with $K = 3$ hidden units ($K$ counts hidden units
+here, as in the previous lecture, not classes or neighbors) and $p = 2$
+inputs it has
+$K(p + 2) + 1 = `r length(fit$wts)`$ entries. The estimates
+$\hat\theta$ minimize the loss, $-\ell(\theta)$ for two classes.
+
+Least squares and ridge regression set the gradient of their loss to zero
+and get linear equations, solved in closed form. Logistic regression gets
+equations that are nonlinear in $\beta$, with no closed-form solution, but
+its loss is convex, so `glm()` solves them by iteration and any solution is
+the minimum. A network's equations are nonlinear too, because every
+$p(x_i)$ depends on the hidden weights through the activation function
+$g$, and, unlike logistic regression's, its loss is not convex, so a
+solution of the equations need not be the minimum.
+
+### Non-convex loss
+
+```{r swap-setup}
+#| include: false
+# Estimates of the K = 3 network: hidden units by row, then the output.
+hidden_weights <- function(fit) {
+  K <- fit$n[2]
+  p <- fit$n[1]
+  matrix(fit$wts[seq_len(K * (p + 1))], nrow = K, byrow = TRUE)
+}
+output_weights <- function(fit) {
+  tail(fit$wts, fit$n[2] + 1)
+}
+W_hat <- hidden_weights(fit)
+beta_hat <- output_weights(fit)
+```
+
+The tabs show the training log loss of the $K = 3$ network along two
+lines through its estimates $\hat\theta$. **One weight** changes only
+hidden unit 2's intercept $w_{20}$, holding the other weights at their
+estimates. **Swapped hidden units** moves along the segment from
+$\hat\theta$ to $\hat\theta'$, the same network with hidden units 1 and 2
+swapped (their weights $w_{1j}$ and $w_{2j}$ exchanged, and $\beta_1$ and
+$\beta_2$ exchanged); $t$ is the fraction of the way from $\hat\theta$ to
+$\hat\theta'$.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r surface-plot}
+#| output: false
+# Mean log loss of a network with hidden weights W, one row per hidden
+# unit, and output weights beta, at inputs with a column of ones.
+loss_at <- function(W, beta, inputs = cbind(1, train$x1, train$x2),
+                    y = y_train) {
+  A <- plogis(inputs %*% t(W))
+  p_hat <- plogis(drop(cbind(1, A) %*% beta))
+  prob_log_loss(p_hat, y)
+}
+stopifnot(isTRUE(all.equal(loss_at(W_hat, beta_hat),
+                           fit$value / nrow(train))))
+
+# Hidden unit 2's intercept from -20 to 20, its estimate in between.
+stopifnot(between(W_hat[2, 1], -10, 10))
+one_weight <- tibble(w20 = seq(-20, 20, by = 0.1)) |>
+  mutate(loss = map_dbl(w20, function(w) {
+    W <- W_hat
+    W[2, 1] <- w
+    loss_at(W, beta_hat)
+  }))
+
+# The loss where unit 2 is off (far left) and on (far right) for every
+# training cell.
+loss_off <- first(one_weight$loss)
+loss_on <- last(one_weight$loss)
+stopifnot(loss_on > loss_off,
+          abs(one_weight$loss[1] - one_weight$loss[11]) < 1e-3)
+
+# The same network with hidden units 1 and 2 swapped, and the segment from
+# the estimates to it, a little beyond both ends.
+swap <- c(2, 1, 3)
+W_swap <- W_hat[swap, ]
+beta_swap <- c(beta_hat[1], beta_hat[-1][swap])
+segment <- tibble(t = seq(-0.25, 1.25, by = 0.01)) |>
+  mutate(loss = map_dbl(t, function(s) {
+    loss_at((1 - s) * W_hat + s * W_swap,
+            (1 - s) * beta_hat + s * beta_swap)
+  }))
+loss_mid <- segment$loss[segment$t == 0.5]
+stopifnot(isTRUE(all.equal(loss_at(W_swap, beta_swap),
+                           loss_at(W_hat, beta_hat))),
+          loss_mid == max(segment$loss[between(segment$t, 0, 1)]))
+
+# The sign flip: negating unit 3's weights and beta_3, and adding beta_3
+# to beta_0, gives the same network, since g(-z) = 1 - g(z).
+W_flip <- W_hat
+W_flip[3, ] <- -W_hat[3, ]
+beta_flip <- beta_hat
+beta_flip[1] <- beta_hat[1] + beta_hat[4]
+beta_flip[4] <- -beta_hat[4]
+stopifnot(isTRUE(all.equal(loss_at(W_flip, beta_flip),
+                           loss_at(W_hat, beta_hat))))
+
+# The loss at the estimates, drawn as a dashed line on both tabs.
+loss_hat <- fit$value / nrow(train)
+loss_line <- geom_hline(yintercept = loss_hat, linetype = "dashed",
+                        color = "grey40")
+
+# Tick labels with a true minus sign.
+minus_labels <- scales::label_number(style_negative = "minus",
+                                     drop0trailing = TRUE)
+
+one_weight_plot <- ggplot(one_weight, aes(x = w20, y = loss)) +
+  loss_line +
+  geom_vline(xintercept = W_hat[2, 1], linetype = "dotted") +
+  geom_line(linewidth = 1) +
+  scale_x_continuous(breaks = seq(-20, 20, by = 10),
+                     minor_breaks = seq(-15, 15, by = 10),
+                     labels = minus_labels) +
+  scale_y_continuous(breaks = seq(0.4, 1.8, by = 0.2),
+                     minor_breaks = seq(0.5, 1.7, by = 0.2)) +
+  coord_cartesian(xlim = c(-20, 20), ylim = c(0.4, 1.8), expand = FALSE) +
+  labs(x = expression("Hidden unit 2's intercept, " * w[20]),
+       y = "Training log loss")
+
+segment_plot <- ggplot(segment, aes(x = t, y = loss)) +
+  loss_line +
+  geom_vline(xintercept = c(0, 1), linetype = "dotted") +
+  geom_line(linewidth = 1) +
+  scale_x_continuous(breaks = seq(-0.25, 1.25, by = 0.25),
+                     minor_breaks = seq(-0.125, 1.125, by = 0.25),
+                     labels = minus_labels) +
+  scale_y_continuous(breaks = seq(0.4, 0.9, by = 0.1),
+                     minor_breaks = seq(0.45, 0.85, by = 0.1)) +
+  coord_cartesian(ylim = c(0.4, 0.9)) +
+  labs(x = "Fraction t of the way from the estimates to the swapped network",
+       y = "Training log loss")
+```
+:::
+
+::: {.panel-tabset}
+#### One weight
+```{r one-weight-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+one_weight_plot
+```
+
+#### Swapped hidden units
+```{r segment-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+segment_plot
+```
+:::
+
+The dashed line is the training log loss at the estimates,
+`r fmt(loss_hat, 3)`, and the dotted lines mark the estimates.
+
+- **One weight.** Far below its estimate, $w_{20}$ turns hidden unit 2 off
+for every training cell, and the loss levels off at `r fmt(loss_off, 3)`;
+far above, the unit is on for every cell, and the loss levels off at
+`r fmt(loss_on, 3)`. A convex function of one variable that is bounded
+on the whole line is constant, and this one is bounded but not constant,
+so the loss is not convex.
+- **Swapped hidden units.** Swapping two hidden units changes nothing the
+network computes: the same $\hat f(x)$ for every $x$, so $\hat\theta'$ has
+the same loss as $\hat\theta$. Between them the loss rises to
+`r fmt(loss_mid, 3)` at $t = 0.5$. A convex function on a segment lies on
+or below the chord joining its ends, here the dashed line, so again the
+loss is not convex. Every minimum of a network with $K$ hidden units, no
+two of them identical, has $K!$ copies, one per order of the units,
+$`r factorial(3)`$ for $K = 3$. The sigmoid adds more: since $g(-z) = 1 - g(z)$, negating hidden
+unit $k$'s weights and $\beta_k$, and adding $\beta_k$ to $\beta_0$, also
+leaves the network unchanged, which multiplies the count by $2^K$.
+
+### Local minima
+
+An algorithm that only moves downhill from a starting point stops wherever
+the loss stops decreasing, and with a non-convex loss that depends on the
+start. `nnet()` starts from random weights, drawn uniformly from $-0.7$ to
+$0.7$. The figure shows the training log loss at which each of 20 starts
+stopped, for networks with $K = 1$, 3 and 10 hidden units; the dashed line
+is the training log loss of the **null model**, which gives every cell the
+proportion of well-segmented training cells as its probability.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r starts-plot}
+#| output: false
+# Twenty starts for each K, one after another after the seed; the first
+# start for K = 3 is the fit above.
+n_starts <- 20
+start_sizes <- c(1, 3, 10)
+starts <- map_dfr(start_sizes, function(K) {
+  set.seed(seed)
+  values <- map_dbl(seq_len(n_starts), function(s) {
+    one <- nnet(class ~ x1 + x2, data = train, size = K, maxit = 2000,
+                trace = FALSE)
+    one$value
+  })
+  tibble(K = K, start = seq_len(n_starts), loss = values / nrow(train))
+})
+stopifnot(isTRUE(all.equal(starts$loss[starts$K == 3][1], loss_hat)))
+
+# The null model's training log loss.
+null_loss <- prob_log_loss(rep(mean(y_train), nrow(train)), y_train)
+
+# Starts with K = 1 that stopped at the null model, and those that did
+# not, all at the same value.
+starts_1 <- filter(starts, K == 1)
+at_null <- abs(starts_1$loss - null_loss) < 1e-4
+stopifnot(sum(at_null) >= 1, at_null[1],
+          diff(range(starts_1$loss[!at_null])) < 1e-4)
+range_3 <- range(starts$loss[starts$K == 3])
+range_10 <- range(starts$loss[starts$K == 10])
+
+# Points spread sideways, so that equal values show as a row.
+starts_jittered <- starts |>
+  mutate(K_label = factor(K, levels = start_sizes),
+         x_jit = as.numeric(K_label) + runif(n(), -0.25, 0.25))
+
+starts_plot <- ggplot(starts_jittered, aes(x = x_jit, y = loss)) +
+  geom_hline(yintercept = null_loss, linetype = "dashed",
+             color = "grey40") +
+  annotate("text", x = 3.45, y = null_loss + 0.008, label = "Null model",
+           hjust = 1, size = 3.5) +
+  geom_point(size = 1.8, alpha = 0.7) +
+  scale_x_continuous(breaks = seq_along(start_sizes),
+                     labels = start_sizes, minor_breaks = NULL) +
+  scale_y_continuous(breaks = seq(0.40, 0.70, by = 0.05),
+                     minor_breaks = seq(0.425, 0.675, by = 0.05)) +
+  coord_cartesian(xlim = c(0.5, 3.5), ylim = c(0.40, 0.70),
+                  expand = FALSE) +
+  labs(x = "Number of hidden units K",
+       y = "Training log loss where the start stopped")
+```
+:::
+
+```{r starts-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+starts_plot
+```
+
+With $K = `r start_sizes[1]`$, `r sum(!at_null)` of the `r n_starts`
+starts stopped at the same training log loss, `r fmt(starts_1$loss[!at_null][1], 3)`, and
+`r sum(at_null)` stopped at the null model's,
+`r fmt(null_loss, 3)`. With $K = `r start_sizes[2]`$ the starts stopped
+anywhere from `r fmt(range_3[1], 3)` to `r fmt(range_3[2], 3)`, and with
+$K = `r start_sizes[3]`$ from
+`r fmt(range_10[1], 3)` to `r fmt(range_10[2], 3)`: different starts,
+different local minima, spread more widely as $K$ grows.
+
+The first $K = 1$ start is the one that stopped at the null model. Its
+estimates:
+
+```{r null-start}
+# One start of a network with one hidden unit.
+set.seed(seed)
+fit_null <- nnet(class ~ x1 + x2, data = train, size = 1, maxit = 2000,
+                 trace = FALSE)
+round(fit_null$wts, 2)
+```
+
+```{r null-start-check}
+#| include: false
+# The hidden unit is on for every training cell, so the output is the
+# log odds of the proportion of WS training cells.
+A_null <- plogis(cbind(1, train$x1, train$x2) %*%
+                   t(hidden_weights(fit_null)))
+beta_null <- output_weights(fit_null)
+stopifnot(min(A_null) > 0.999,
+          abs(sum(beta_null) - qlogis(mean(y_train))) < 1e-3)
+```
+
+The hidden unit's intercept,
+$\hat w_{10} = `r fmt_math(fit_null$wts[1])`$, is so large that the
+unit's activation is within $`r sci_math(1 - min(A_null))`$ of 1 for every
+training cell: the unit is on everywhere. The output then reads intercept first,
+$\hat\beta_0 = `r fmt_math(beta_null[1])`$, plus
+$\hat\beta_1 = `r fmt_math(beta_null[2])`$ for the unit that is always on,
+so every cell gets $\hat f(x) = `r fmt_math(sum(beta_null))`$, the log odds
+of the proportion of well-segmented training cells,
+`r fmt(mean(y_train), 3)`: the null model. The Backpropagation section
+shows why a start that reaches this point does not leave it.
+
+The remedy is several starts, keeping the fit with the smallest minimized
+loss, as the previous lecture's $K$ sweep did. (The argument `decay` is the
+penalty of the Regularization section; it is 0 until then.)
+
+```{r fit-best}
+# Several starts; keep the fit with the smallest minimized criterion.
+fit_best <- function(K, decay = 0, starts = 5, data = train) {
+  set.seed(seed)
+  fits <- lapply(seq_len(starts), function(s) {
+    nnet(class ~ x1 + x2, data = data, size = K, decay = decay,
+         maxit = 2000, trace = FALSE)
+  })
+  values <- sapply(fits, function(one) {
+    one$value
+  })
+  fits[[which.min(values)]]
+}
+```
+
+```{r fit-best-check}
+#| include: false
+# The best of five starts with K = 3 is the fit above.
+stopifnot(isTRUE(all.equal(fit_best(3)$wts, fit$wts)))
+```
+
+## Loss
+
+The data are the training cells of the first figure, with the
+probabilities $\hat p(x_i)$ of the $K = 3$ fit.
+
+### Two classes
+
+For a two-class response, the **per-observation loss** of observation $i$
+is
+
+$$
+L_i(\theta) = -\left\{y_i\log p(x_i) + (1 - y_i)\log\left[1 - p(x_i)
+\right]\right\},
+\qquad
+L(\theta) = \frac{1}{n}\sum_{i=1}^n L_i(\theta),
+$$
+
+where
+
+- $\theta$ is the vector of all of the network's weights,
+- $p(x_i)$ is the network's probability that observation $i$ is in the
+class coded 1, a function of $\theta$,
+- $L_i(\theta)$ is $-\log p(x_i)$ when $y_i = 1$ and
+$-\log\left[1 - p(x_i)\right]$ when $y_i = 0$, minus the log of the
+probability the network gives the observed class, and
+- $L(\theta)$ is the mean over the $n$ training observations, the training
+**log loss** of the classification lecture,
+$-\frac1n\sum_i\sum_c\mathrm{I}(y_i = c)\log\hat p_{ic}$, with two
+classes.
+
+The negative log-likelihood of the previous lecture is $-\ell(\theta) =
+nL(\theta)$, the quantity `nnet()` minimizes and reports as `value`.
+Minimizing either gives the same $\hat\theta$; this lecture works with the
+mean $L$, whose size does not grow with $n$.
+
+The figure draws $L_i$ against $p(x_i)$ for the two classes, and puts each
+training cell at its estimated probability $\hat p(x_i)$ from the $K = 3$
+fit.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r loss-plot}
+#| output: false
+# The per-observation loss of each class, on a grid of probabilities.
+loss_curves <- expand_grid(class = factor(c("PS", "WS")),
+                           p_hat = seq(0.002, 0.998, by = 0.002)) |>
+  mutate(loss = if_else(class == "WS", -log(p_hat), -log(1 - p_hat)))
+
+# Each training cell at its estimated probability and loss.
+loss_cells <- train |>
+  mutate(p_hat = drop(predict(fit, train)),
+         loss = if_else(class == "WS", -log(p_hat), -log(1 - p_hat)))
+stopifnot(isTRUE(all.equal(mean(loss_cells$loss), loss_hat)))
+
+# The largest loss and its cell, and the median loss.
+worst <- slice_max(loss_cells, loss, n = 1)
+median_loss <- median(loss_cells$loss)
+loss_top <- 5
+n_clipped <- sum(loss_cells$loss > loss_top)
+
+loss_plot <- ggplot(mapping = aes(x = p_hat, y = loss,
+                                  color = class)) +
+  geom_line(data = loss_curves, aes(linetype = class), linewidth = 0.8) +
+  geom_point(data = loss_cells, aes(shape = class), size = 1.3,
+             alpha = 0.5) +
+  scale_color_manual(values = class_colors) +
+  scale_shape_manual(values = class_shapes) +
+  scale_linetype_manual(values = c(PS = "dashed", WS = "solid")) +
+  scale_x_continuous(breaks = seq(0, 1, by = 0.25),
+                     minor_breaks = seq(0.125, 0.875, by = 0.25)) +
+  scale_y_continuous(breaks = seq(0, loss_top, by = 1),
+                     minor_breaks = seq(0.5, loss_top - 0.5, by = 1)) +
+  coord_cartesian(xlim = c(0, 1), ylim = c(0, loss_top)) +
+  labs(x = expression("Estimated probability of WS, " * hat(p)(x[i])),
+       y = expression("Per-observation loss " * L[i]),
+       color = "Class", shape = "Class", linetype = "Class") +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.5, 0.97),
+        legend.justification = c(0.5, 1))
+```
+:::
+
+```{r loss-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+loss_plot
+```
+
+A well-segmented cell (solid curve) costs $-\log\hat p(x_i)$: nothing when
+$\hat p(x_i) = 1$, and without bound as $\hat p(x_i) \to 0$. A poorly
+segmented cell (dashed curve) is the mirror image. Most training cells sit
+near the bottom of their curve, and the median loss is
+`r fmt(median_loss, 3)`; the largest,
+`r fmt(worst$loss, 2)`, is a `r as.character(worst$class)` cell given
+probability `r fmt(worst$p_hat, 3)` of `WS`. A confident mistake costs far
+more than a hesitant one, and the training log loss, the mean of the
+points, is `r fmt(loss_hat, 3)`.
+
+### Quantitative response
+
+For a quantitative response the output is $f(x)$ itself, and the
+per-observation loss is the squared residual,
+
+$$
+L_i(\theta) = \left[y_i - f(x_i)\right]^2,
+\qquad
+nL(\theta) = \sum_{i=1}^n\left[y_i - f(x_i)\right]^2 = \text{RSS},
+$$
+
+the loss of least squares, with $f(x_i)$ a function of $\theta$. Everything
+below holds with this loss in place of the log loss; only the first step
+of backpropagation changes.
+
+## Gradient descent
+
+The data are the training cells of the first figure, as a model matrix
+$\mathbf{X}$ with a column of ones and the inputs $x_1$ and $x_2$, and a
+response vector $y$ of 0s and 1s. The starting weights are the ones
+`nnet()` drew for the $K = 3$ fit: hidden units first, one row of
+$(w_{k0}, w_{k1}, w_{k2})$ per unit, then the output's
+$(\beta_0, \ldots, \beta_3)$.
+
+```{r gd-setup}
+# Inputs with a column of ones, and the class coded 0 or 1.
+X <- cbind(1, train$x1, train$x2)
+y <- as.numeric(train$class == "WS")
+
+# nnet()'s starting weights for the K = 3 fit: 13 uniform draws on
+# (-0.7, 0.7), the hidden units' weights first.
+set.seed(seed)
+start <- runif(13, min = -0.7, max = 0.7)
+W_start <- matrix(start[1:9], nrow = 3, byrow = TRUE)
+beta_start <- start[10:13]
+```
+
+```{r gd-setup-check}
+#| include: false
+# The same starting weights as nnet() with no iterations.
+set.seed(seed)
+fit_start <- nnet(class ~ x1 + x2, data = train, size = 3, maxit = 0,
+                  trace = FALSE)
+stopifnot(isTRUE(all.equal(fit_start$wts, start)))
+```
+
+### Update rule
+
+**Gradient descent** starts from $\theta^{(0)}$ and repeats
+
+$$
+\theta^{(t+1)} = \theta^{(t)} - \eta\,\nabla L\left(\theta^{(t)}\right),
+\qquad t = 0, 1, 2, \ldots,
+$$
+
+where
+
+- $\theta^{(t)}$ is the vector of weights after $t$ steps, and
+$\theta^{(0)}$ the starting weights,
+- $\nabla L(\theta)$ is the **gradient** of the loss, the vector of its
+partial derivatives $\partial L/\partial\theta_m$, one per weight, and
+- $\eta > 0$ is the **learning rate**, the size of each step. (The
+textbook writes $\rho$; $\eta$ here is unrelated to the linear predictor
+$\eta_i$ of the generalized linear models lecture.)
+
+The gradient points in the direction in which $L$ increases fastest, so
+$-\nabla L$ is the direction of steepest descent. By a first-order Taylor
+expansion,
+
+$$
+L\left[\theta - \eta\nabla L(\theta)\right] \approx L(\theta) -
+\eta\,\|\nabla L(\theta)\|^2,
+$$
+
+which is smaller than $L(\theta)$ for a small enough $\eta$ whenever
+$\nabla L(\theta) \ne 0$. The steps stop changing $\theta$ where
+$\nabla L(\theta) = 0$: at the minimum, at a local minimum, or on a flat
+region such as the null-model start above.
+
+### Implementation
+
+Two short functions carry out the method. `log_loss()` computes $L$ for
+hidden weights `W`, a $K \times (p + 1)$ matrix with one row per hidden
+unit, and output weights `beta`, of length $K + 1$; `gradient_descent()`
+takes `steps` steps from the starting weights and records $L$ after each.
+It calls `gradient()`, which returns $\nabla L$ in the same two blocks and
+is the next section's subject.
+
+```{r gradient-def}
+#| echo: false
+# The gradient of the mean log loss by backpropagation: the forward pass,
+# then the output errors e and the hidden errors delta.
+gradient <- function(W, beta, X, y) {
+  A <- plogis(X %*% t(W))
+  A1 <- cbind(1, A)
+  p_hat <- plogis(drop(A1 %*% beta))
+  e <- p_hat - y
+  delta <- outer(e, beta[-1]) * A * (1 - A)
+  list(W = crossprod(delta, X) / nrow(X),
+       beta = drop(crossprod(A1, e)) / nrow(X))
+}
+```
+
+```{r gradient-descent}
+# Mean log loss of a network with weights W and beta. The log of the
+# probability of the observed class is log plogis(f) if y = 1 and
+# log plogis(-f) = log(1 - plogis(f)) if y = 0, computed on the log scale.
+log_loss <- function(W, beta, X, y) {
+  A <- plogis(X %*% t(W))
+  f <- drop(cbind(1, A) %*% beta)
+  -mean(plogis((2 * y - 1) * f, log.p = TRUE))
+}
+
+# Gradient descent: steps of size eta against the gradient.
+gradient_descent <- function(W, beta, X, y, eta, steps) {
+  loss <- numeric(steps)
+  for (t in seq_len(steps)) {
+    grad <- gradient(W, beta, X, y)
+    W <- W - eta * grad$W
+    beta <- beta - eta * grad$beta
+    loss[t] <- log_loss(W, beta, X, y)
+  }
+  list(W = W, beta = beta, loss = loss)
+}
+```
+
+From the starting weights, 2,000 steps with learning rate 3:
+
+```{r gd-run}
+gd_fit <- gradient_descent(W_start, beta_start, X, y, eta = 3,
+                           steps = 2000)
+c(start = log_loss(W_start, beta_start, X, y),
+  end = tail(gd_fit$loss, 1))
+```
+
+### Learning rate
+
+The figure shows the training log loss after each of the first 200 steps
+from the same starting weights, one panel per learning rate, on a log
+scale; the dashed line is the minimum `nnet()` found from the same start,
+`r fmt(loss_hat, 3)`.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r rate-plot}
+#| output: false
+# 200 steps from the same start for each learning rate.
+rates <- c(0.3, 3, 30)
+rate_steps <- 200
+rate_runs <- map(rates, function(eta) {
+  gradient_descent(W_start, beta_start, X, y, eta = eta,
+                   steps = rate_steps)
+})
+rate_paths <- map2_dfr(rates, rate_runs, function(eta, run) {
+  tibble(eta = eta, step = seq_along(run$loss), loss = run$loss)
+}) |>
+  mutate(rate = factor(eta, levels = rates))
+
+# The loss after the last step, and the largest along each path.
+rate_final <- map_dbl(rate_runs, function(run) {
+  last(run$loss)
+})
+rate_max <- map_dbl(rate_runs, function(run) {
+  max(run$loss)
+})
+gd_loss_start <- log_loss(W_start, beta_start, X, y)
+
+# Too small: still falling at the end; about right: falls every step;
+# too large: rises at some steps and ends above the about-right rate.
+loss_small <- rate_runs[[1]]$loss
+loss_right <- rate_runs[[2]]$loss
+n_rises_large <- sum(diff(rate_runs[[3]]$loss) > 0)
+stopifnot(all(diff(loss_small) < 0), all(diff(loss_right) <= 1e-12),
+          n_rises_large > 0, rate_final[2] < rate_final[1],
+          rate_final[2] < rate_final[3])
+stopifnot(max(rate_max) < 8, min(rate_paths$loss) > 0.4)
+
+# One panel per learning rate, labeled "eta = ...", on a log scale with
+# 1-2-5 majors and minors midway in log space.
+rate_paths <- mutate(rate_paths,
+                     panel = factor(paste("eta ==", eta),
+                                    levels = paste("eta ==", rates)))
+rate_breaks <- c(0.5, 1, 2, 5)
+rate_plot <- ggplot(rate_paths, aes(x = step, y = loss)) +
+  geom_hline(yintercept = loss_hat, linetype = "dashed",
+             color = "grey40") +
+  geom_line(linewidth = 0.6) +
+  facet_wrap(~ panel, nrow = 1, labeller = label_parsed) +
+  scale_x_continuous(breaks = seq(0, rate_steps, by = 100),
+                     minor_breaks = seq(50, rate_steps - 50, by = 100)) +
+  scale_y_log10(breaks = rate_breaks,
+                minor_breaks = sqrt(c(0.4, rate_breaks) *
+                                      c(rate_breaks, 8))) +
+  coord_cartesian(xlim = c(0, rate_steps), ylim = c(0.4, 8),
+                  expand = FALSE) +
+  labs(x = "Step", y = "Training log loss (log scale)") +
+  theme(plot.margin = margin(5.5, 12, 5.5, 5.5),
+        panel.spacing = unit(1, "lines"))
+```
+:::
+
+```{r rate-figure}
+#| echo: false
+#| fig-width: 7.5
+#| fig-height: 3.4
+rate_plot
+```
+
+The starting weights have training log loss `r fmt(gd_loss_start, 3)`.
+
+- **Too small**, $\eta = `r rates[1]`$: the loss falls at every step, but
+slowly; after `r big(rate_steps)` steps it is `r fmt(rate_final[1], 3)`
+and still falling.
+- **About right**, $\eta = `r rates[2]`$: the loss falls at every step and
+reaches `r fmt(rate_final[2], 3)`.
+- **Too large**, $\eta = `r rates[3]`$: the steps overshoot. The loss rises
+at `r big(n_rises_large)` of the steps, reaching
+`r fmt(rate_max[3], 2)`, and ends at
+`r fmt(rate_final[3], 3)`.
+
+None of the three reaches the dashed line in `r big(rate_steps)` steps,
+and the about-right rate, run for `r big(length(gd_fit$loss))` steps
+above, is still at
+`r fmt(tail(gd_fit$loss, 1), 3)`. `nnet()` does
+not use gradient descent: it uses the BFGS method of `optim()`, which uses
+the same gradient, computed the same way, but scales each step by an
+approximation to the curvature of the loss, and gets there in far fewer
+steps.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+BFGS (Broyden, Fletcher, Goldfarb, and Shanno) is a quasi-Newton method:
+Newton's method steps by the inverse of the matrix of second derivatives
+times the gradient, and BFGS builds an approximation to that inverse from
+the gradients of earlier steps. It stores a matrix with one row and column
+per weight, which is affordable for the few dozen weights here and not for
+the millions of a large network. Large networks are fit by variants of
+gradient descent that adapt the step: **momentum**, which adds a fraction
+of the previous step to the current one, and **Adam** (Kingma and Ba,
+2015), which scales each weight's step by running averages of its
+gradient and squared gradient. See *Deep Learning* (Goodfellow, Bengio,
+and Courville, 2016), Chapter 8.
+:::
+
+## Backpropagation
+
+The data are the training cells and the weights are the starting weights
+of the previous section. Gradient descent needs $\nabla L(\theta)$, one
+partial derivative per weight, at every step.
+
+### Forward pass
+
+For observation $i$ the network computes, in order,
+
+$$
+z_{ik} = w_{k0} + \sum_{j=1}^p w_{kj}x_{ij},
+\qquad
+A_{ik} = g(z_{ik}),
+\qquad
+f_i = \beta_0 + \sum_{k=1}^K\beta_kA_{ik},
+\qquad
+\hat p_i = \frac{\exp(f_i)}{1 + \exp(f_i)},
+$$
+
+where
+
+- $z_{ik}$ is the linear combination hidden unit $k$ computes, the $z$ of
+the previous lecture's activation-function figure, for observation $i$,
+- $A_{ik}$ is hidden unit $k$'s activation for observation $i$, with $g$
+the sigmoid,
+- $f_i = f(x_i)$ is the output, on the log-odds scale, and
+- $\hat p_i = p(x_i)$ is the probability of the class coded 1 at the
+current weights.
+
+In matrices: with $\mathbf{W}$ the $K \times (p + 1)$ matrix of hidden
+weights, one row $(w_{k0}, \ldots, w_{kp})$ per unit, the $n \times K$
+matrix of activations is $g\left(\mathbf{X}\mathbf{W}^\top\right)$, $g$
+applied to each entry. This **forward pass** is what `log_loss()` computes.
+
+### Output layer
+
+The chain rule through $\hat p_i$: since
+$\partial\hat p_i/\partial f_i = \hat p_i\left(1 - \hat p_i\right)$,
+
+$$
+\frac{\partial L_i}{\partial f_i}
+= \left(-\frac{y_i}{\hat p_i} + \frac{1 - y_i}{1 - \hat p_i}\right)
+\hat p_i\left(1 - \hat p_i\right)
+= -y_i\left(1 - \hat p_i\right) + \left(1 - y_i\right)\hat p_i
+= \hat p_i - y_i
+= e_i,
+$$
+
+the **output error** of observation $i$, its estimated probability minus
+its response. Because $f_i$ is linear in the output weights,
+$\partial f_i/\partial\beta_0 = 1$ and $\partial f_i/\partial\beta_k =
+A_{ik}$, so
+
+$$
+\frac{\partial L}{\partial\beta_0} = \frac1n\sum_{i=1}^n e_i,
+\qquad
+\frac{\partial L}{\partial\beta_k} = \frac1n\sum_{i=1}^n e_iA_{ik}.
+$$
+
+This is the gradient of logistic regression's log loss,
+$\frac1n\sum_i\left(\hat p_i - y_i\right)x_{ij}$, with the activations $A_{ik}$ in
+place of the features $x_{ij}$: given the hidden units, the output layer
+is a logistic regression on them, as the previous lecture found.
+
+For a quantitative response, $L_i = (y_i - f_i)^2$ and
+$\partial L_i/\partial f_i = 2(f_i - y_i)$; that is the output error, and
+every step below is unchanged.
+
+### Hidden layer
+
+A hidden weight $w_{kj}$ reaches $L_i$ only through $z_{ik}$, then
+$A_{ik}$, then $f_i$. The chain rule multiplies the derivative of each
+link:
+
+$$
+\frac{\partial L_i}{\partial w_{kj}}
+= \frac{\partial L_i}{\partial f_i}\,
+\frac{\partial f_i}{\partial A_{ik}}\,
+\frac{\partial A_{ik}}{\partial z_{ik}}\,
+\frac{\partial z_{ik}}{\partial w_{kj}}
+= e_i\,\beta_k\,g'(z_{ik})\,x_{ij}
+= \delta_{ik}x_{ij},
+\qquad
+\delta_{ik} = e_i\,\beta_k\,g'(z_{ik}),
+$$
+
+where
+
+- $x_{i0} = 1$, so that $j = 0$ gives the intercept $w_{k0}$,
+- $g'$ is the derivative of the activation; for the sigmoid,
+$g'(z) = g(z)\left[1 - g(z)\right]$, so $g'(z_{ik}) = A_{ik}(1 - A_{ik})$,
+and
+- $\delta_{ik}$ is the **hidden error** of unit $k$ for observation $i$:
+the output error passed back through the weight $\beta_k$ and the slope
+$g'$ of the unit's activation. (It is unrelated to the boosting lecture's
+depth $\delta$, which carries no subscript.)
+
+The gradient is then $\partial L/\partial w_{kj} = \frac1n\sum_i
+\delta_{ik}x_{ij}$, the same form as the output layer's, error times
+input, one layer further back. That is all backpropagation is: compute the
+forward pass, then the output errors $e_i$, then the hidden errors
+$\delta_{ik}$ from them, and multiply each error by what feeds its layer.
+In matrices, with $\mathbf{A}$ the $n \times (K + 1)$ matrix of
+activations with a column of ones, $e$ the $n$-vector of output errors,
+and $\boldsymbol{\Delta}$ the $n \times K$ matrix of hidden errors,
+
+$$
+\nabla_\beta L = \frac1n\mathbf{A}^\top e,
+\qquad
+\nabla_{\mathbf{W}}L = \frac1n\boldsymbol{\Delta}^\top\mathbf{X},
+$$
+
+the second a $K \times (p + 1)$ matrix laid out like $\mathbf{W}$. The cost
+is one forward pass and one backward pass, a small constant multiple of
+the cost of computing $L$ itself, however many weights there are. `gradient()` is the
+forward pass followed by these two matrix products:
+
+```{r gradient-code}
+#| ref.label: gradient-def
+#| eval: false
+```
+
+### Flat regions
+
+```{r null-gradient}
+#| include: false
+# The gradient at the null-model start: the hidden unit's slope g'(z) is
+# nearly 0 for every training cell.
+null_grad <- gradient(hidden_weights(fit_null), output_weights(fit_null),
+                      X, y)
+null_slope <- max(A_null * (1 - A_null))
+null_grad_max <- max(abs(unlist(null_grad)))
+start_grad_max <- max(abs(unlist(gradient(W_start, beta_start, X, y))))
+stopifnot(null_slope < 1e-3, null_grad_max < 1e-4)
+```
+
+The hidden error explains the null-model start of the Local minima
+section. Its one hidden unit is on for every training cell, so
+$g'(z_{i1}) = A_{i1}(1 - A_{i1})$ is at most
+$`r sci_math(null_slope)`$, and every $\delta_{i1}$ is nearly 0 whatever
+the output errors: the hidden weights get almost no gradient. The output
+weights solve the output layer's logistic regression on a unit that is
+always on, so their gradient is 0 too. The largest entry of $\nabla L$ there is
+$`r sci_math(null_grad_max)`$, against `r fmt(start_grad_max, 3)` at the
+starting weights of the previous section, and any method that follows the
+gradient stays put. A **saturated** unit, one whose activation is flat at 0
+or 1 over the data, stops learning this way, which is one reason inputs
+are standardized and starting weights are small.
+
+### Numerical check
+
+A derivative can be checked without calculus: the central difference
+$\left[L(\theta + h\,u_m) - L(\theta - h\,u_m)\right]/(2h)$, with $u_m$
+the vector with 1 in position $m$ and 0 elsewhere and $h$ small,
+approximates $\partial L/\partial\theta_m$ with an error of order $h^2$.
+It needs two evaluations of $L$ per weight, so it is too slow to fit with,
+but it checks the backpropagation formulas.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r numerical-gradient}
+#| output: false
+# Central differences of the log loss, one weight at a time, in the order
+# of unlist(gradient()): W by column, then beta.
+numerical_gradient <- function(W, beta, X, y, h = 1e-5) {
+  theta <- c(W, beta)
+  n_W <- length(W)
+  loss_theta <- function(theta) {
+    W_m <- matrix(theta[seq_len(n_W)], nrow = nrow(W))
+    log_loss(W_m, theta[-seq_len(n_W)], X, y)
+  }
+  sapply(seq_along(theta), function(m) {
+    u <- replace(numeric(length(theta)), m, h)
+    (loss_theta(theta + u) - loss_theta(theta - u)) / (2 * h)
+  })
+}
+
+# Names of the weights, in the same order: w_kj by column, then beta_k.
+weight_names <- c(paste0("w", rep(1:3, times = 3), rep(0:2, each = 3)),
+                  paste0("beta", 0:3))
+```
+:::
+
+At the starting weights, the `r length(start)` partial derivatives by
+backpropagation and
+by central differences:
+
+```{r gradient-check}
+# Backpropagation against central differences, at the starting weights.
+backprop <- unlist(gradient(W_start, beta_start, X, y))
+numerical <- numerical_gradient(W_start, beta_start, X, y)
+check <- cbind(backprop, numerical)
+rownames(check) <- weight_names
+round(t(check), 5)
+```
+
+The largest absolute difference between the two is
+$`r sci_math(max(abs(backprop - numerical)))`$, against partial derivatives
+as large as `r fmt(max(abs(backprop)), 3)`.
+
+## Stochastic gradient descent
+
+The data are the training cells and the starting weights are those of the
+Gradient descent section. Each step of gradient descent computes the
+gradient over all `r big(nrow(train))` training cells.
+
+### Mini-batch gradient
+
+The loss is a mean, so its gradient is the mean of the per-observation
+gradients, $\nabla L(\theta) = \frac1n\sum_{i=1}^n\nabla L_i(\theta)$.
+For a set $\mathcal{B}$ of observations drawn at random,
+
+$$
+\nabla L_{\mathcal{B}}(\theta) = \frac{1}{|\mathcal{B}|}
+\sum_{i \in \mathcal{B}}\nabla L_i(\theta),
+$$
+
+where
+
+- $\mathcal{B}$ is a **mini-batch**, a subset of the training
+observations, and
+- $|\mathcal{B}|$ is its size, the **batch size**.
+
+When each observation is equally likely to be in $\mathcal{B}$, it is in
+it with probability $|\mathcal{B}|/n$, so
+$E\left[\nabla L_{\mathcal{B}}(\theta)\right] = \frac{1}{|\mathcal{B}|}
+\sum_{i=1}^n\frac{|\mathcal{B}|}{n}\nabla L_i(\theta) = \nabla
+L(\theta)$: the mini-batch gradient is an unbiased estimate of the
+gradient at a fraction $|\mathcal{B}|/n$ of the cost.
+
+**Mini-batch gradient descent** shuffles the training observations, splits
+them into mini-batches, and takes one step with each mini-batch's
+gradient. One pass through all $n$ observations, about $n/|\mathcal{B}|$
+steps,
+is an **epoch**. With $|\mathcal{B}| = n$ it is the gradient descent of
+the previous sections, often called **batch gradient descent**, one step
+per epoch; with $|\mathcal{B}| = 1$ it is **stochastic gradient descent**,
+$n$ steps per epoch, each with one observation's gradient.
+
+```{r minibatch-descent}
+# Mini-batch gradient descent: one step per mini-batch, a fresh random
+# split into mini-batches in every epoch.
+minibatch_descent <- function(W, beta, X, y, eta, epochs, batch_size) {
+  n <- nrow(X)
+  loss <- numeric(epochs)
+  for (t in seq_len(epochs)) {
+    batches <- split(sample(n), ceiling(seq_len(n) / batch_size))
+    for (b in batches) {
+      grad <- gradient(W, beta, X[b, , drop = FALSE], y[b])
+      W <- W - eta * grad$W
+      beta <- beta - eta * grad$beta
+    }
+    loss[t] <- log_loss(W, beta, X, y)
+  }
+  list(W = W, beta = beta, loss = loss)
+}
+```
+
+### Paths
+
+The figure shows the training log loss after each of 100 epochs from the
+same starting weights and with the same learning rate, $\eta = 1$, one
+panel each for batch ($|\mathcal{B}| = n$), mini-batch ($|\mathcal{B}| = 32$) and
+stochastic ($|\mathcal{B}| = 1$) gradient descent.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r paths-plot}
+#| output: false
+# The three batch sizes, from the same start with the same learning rate.
+path_eta <- 1
+path_epochs <- 100
+batch_sizes <- c(nrow(train), 32, 1)
+batch_names <- c("Batch", "Mini-batch (32)", "Stochastic (1)")
+path_runs <- map(batch_sizes, function(size) {
+  set.seed(seed)
+  minibatch_descent(W_start, beta_start, X, y, eta = path_eta,
+                    epochs = path_epochs, batch_size = size)
+})
+
+# With batch size n, one step per epoch is gradient descent.
+gd_check <- gradient_descent(W_start, beta_start, X, y, eta = path_eta,
+                             steps = path_epochs)
+stopifnot(isTRUE(all.equal(path_runs[[1]]$loss, gd_check$loss)))
+
+paths <- map2_dfr(batch_names, path_runs, function(name, run) {
+  tibble(method = name, epoch = seq_along(run$loss), loss = run$loss)
+}) |>
+  mutate(method = factor(method, levels = batch_names))
+
+# Steps per epoch, the loss after the first and the last epoch, and how
+# far the stochastic path rises above its lowest point in the last half.
+steps_per_epoch <- ceiling(nrow(train) / batch_sizes)
+path_first <- map_dbl(path_runs, function(run) {
+  first(run$loss)
+})
+path_last <- map_dbl(path_runs, function(run) {
+  last(run$loss)
+})
+late <- (path_epochs / 2 + 1):path_epochs
+late_range <- map(path_runs, function(run) {
+  range(run$loss[late])
+})
+stopifnot(path_last[1] > path_last[2], path_first[3] < path_first[1],
+          diff(late_range[[3]]) > diff(late_range[[2]]))
+path_top <- 0.9
+stopifnot(max(paths$loss) < path_top)
+
+# One panel per batch size.
+paths_plot <- ggplot(paths, aes(x = epoch, y = loss)) +
+  geom_hline(yintercept = loss_hat, linetype = "dashed",
+             color = "grey40") +
+  geom_line(linewidth = 0.6) +
+  facet_wrap(~ method, nrow = 1) +
+  scale_x_continuous(breaks = seq(0, path_epochs, by = 50),
+                     minor_breaks = seq(25, path_epochs - 25, by = 50)) +
+  scale_y_continuous(breaks = seq(0.4, path_top, by = 0.1),
+                     minor_breaks = seq(0.45, path_top - 0.05, by = 0.1)) +
+  coord_cartesian(xlim = c(0, path_epochs), ylim = c(0.4, path_top),
+                  expand = FALSE) +
+  labs(x = "Epoch", y = "Training log loss") +
+  theme(plot.margin = margin(5.5, 12, 5.5, 5.5),
+        panel.spacing = unit(1, "lines"))
+```
+:::
+
+```{r paths-figure}
+#| echo: false
+#| fig-width: 7.5
+#| fig-height: 3.4
+paths_plot
+```
+
+An epoch is `r steps_per_epoch[1]` step of batch gradient descent,
+`r steps_per_epoch[2]` steps with mini-batches of `r batch_sizes[2]`, and
+`r big(steps_per_epoch[3])` steps of stochastic gradient descent, each
+step cheaper as the batch shrinks.
+
+- **Batch**: the smoothest path and the slowest, from
+`r fmt(path_first[1], 3)` after one epoch to `r fmt(path_last[1], 3)`
+after `r path_epochs`.
+- **Mini-batch**: after `r path_epochs` epochs it is at
+`r fmt(path_last[2], 3)`, with wiggles, ranging from
+`r fmt(late_range[[2]][1], 3)` to `r fmt(late_range[[2]][2], 3)` over the
+last `r length(late)` epochs.
+- **Stochastic**: `r fmt(path_first[3], 3)` after a single epoch, but the
+noisiest path, from `r fmt(late_range[[3]][1], 3)` to
+`r fmt(late_range[[3]][2], 3)` over the last `r length(late)` epochs: each
+step follows one cell's gradient, and with a fixed learning rate it keeps
+bouncing around the minimum instead of settling.
+
+Large networks are fit with mini-batches: a gradient over a few dozen or a
+few hundred observations is a good enough direction, and the data need not
+fit in memory at once.
+
+## Regularization
+
+The data are the training cells of the first figure. The previous lecture
+found that a network with many hidden units bends its boundary around
+small groups of training cells; with $K = 10$, its test error rate was
+above that of $K = 3$.
+
+### Weight decay
+
+**Weight decay** adds the ridge penalty to the loss: the weights minimize
+
+$$
+-\ell(\theta) + \lambda\sum_m\theta_m^2 = nL(\theta) +
+\lambda\sum_m\theta_m^2,
+$$
+
+where
+
+- the sum runs over all the weights, the $w_{kj}$ and the $\beta_k$, and
+- $\lambda \ge 0$ is the tuning parameter, `nnet()`'s argument `decay`.
+
+For a quantitative response, $nL(\theta)$ is the RSS and the criterion is
+the ridge regression criterion, $\text{RSS} + \lambda\sum\beta_j^2$, with
+a network's weights in place of the regression estimates. As in ridge
+regression, the penalty charges the same for a weight on any input, so the
+inputs must be standardized first. Unlike the ridge lecture, `nnet()`
+penalizes the intercepts $w_{k0}$ and $\beta_0$ too.
+
+The penalty's partial derivative with respect to a weight $w$ is
+$2\lambda w$, so the gradient of the criterion is
+$n\nabla L(\theta) + 2\lambda\theta$. Dividing by $n$, as gradient descent
+on the mean does, the update becomes
+
+$$
+\theta^{(t+1)} = \left(1 - \frac{2\eta\lambda}{n}\right)\theta^{(t)} -
+\eta\,\nabla L\left(\theta^{(t)}\right):
+$$
+
+before each step, every weight is multiplied by a factor just below 1. It
+decays toward 0 unless the loss pulls it back, hence the name. A hidden
+unit whose weights are kept small stays in the steep middle of the
+sigmoid, away from the hard steps of large weights.
+
+The tabs show the $K = 10$ network, each the best of five starts, with
+weight decay $\lambda$ from 0 (the previous lecture's fit) to 1.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r decay-plot}
+#| output: false
+# K = 10 networks with increasing weight decay, each the best of 5 starts.
+decays <- c(0, 0.01, 0.1, 1)
+decay_K <- 10
+decay_fits <- lapply(decays, function(lambda) {
+  fit_best(decay_K, decay = lambda)
+})
+decay_plots <- lapply(decay_fits, function(one) {
+  region_plot(drop(predict(one, grid)))
+})
+
+# The sum of squared estimates, the training and test log loss (without
+# the penalty), and the error rates of each.
+decay_table <- tibble(
+  lambda = decays,
+  sum_sq = sapply(decay_fits, function(one) {
+    sum(one$wts^2)
+  }),
+  train_loss = sapply(decay_fits, log_loss_of, data = train),
+  train_error = sapply(decay_fits, error_of, data = train),
+  test_loss = sapply(decay_fits, log_loss_of, data = test),
+  test_error = sapply(decay_fits, error_of, data = test)
+)
+stopifnot(all(diff(decay_table$sum_sq) < 0),
+          all(diff(decay_table$train_loss) > 0),
+          is.infinite(decay_table$test_loss[1]),
+          which.min(decay_table$test_loss) == 3,
+          which.max(decay_table$train_error) == 4)
+
+# Test cells nnet() gives probability exactly 0 of their own class: it
+# sets the output's sigmoid to 0 or 1 when |f(x)| > 15.
+p_test_0 <- drop(predict(decay_fits[[1]], test))
+certain_wrong <- ifelse(y_test == 1, p_test_0, 1 - p_test_0) == 0
+n_certain_wrong <- sum(certain_wrong)
+test_error_range <- range(decay_table$test_error)
+
+# The same weights through log_loss(), on the log scale: f(x) itself, and
+# a finite test log loss.
+X_test <- cbind(1, test$x1, test$x2)
+W_0 <- hidden_weights(decay_fits[[1]])
+beta_0 <- output_weights(decay_fits[[1]])
+f_test_0 <- drop(cbind(1, plogis(X_test %*% t(W_0))) %*% beta_0)
+exact_test_loss_0 <- log_loss(W_0, beta_0, X_test, y_test)
+largest_f_wrong <- max(abs(f_test_0[certain_wrong]))
+stopifnot(all(abs(f_test_0[certain_wrong]) > 15),
+          is.finite(exact_test_loss_0))
+
+decay_kable <- decay_table |>
+  mutate(lambda = format(lambda, scientific = FALSE, drop0trailing = TRUE),
+         sum_sq = formatC(sum_sq, format = "fg", digits = 3,
+                          big.mark = ","),
+         across(c(train_loss, test_loss), function(x) {
+           formatC(x, format = "f", digits = 3)
+         }),
+         across(c(train_error, test_error), function(x) {
+           paste0(formatC(100 * x, format = "f", digits = 1), "%")
+         })) |>
+  knitr::kable(col.names = c("$\\lambda$", "$\\sum\\hat\\theta_m^2$",
+                             "Training log loss", "Training error rate",
+                             "Test log loss", "Test error rate"),
+               align = "rrrrrr")
+```
+:::
+
+::: {.panel-tabset}
+#### $\lambda = 0$
+```{r decay-1-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+decay_plots[[1]]
+```
+
+#### $\lambda = 0.01$
+```{r decay-2-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+decay_plots[[2]]
+```
+
+#### $\lambda = 0.1$
+```{r decay-3-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+decay_plots[[3]]
+```
+
+#### $\lambda = 1$
+```{r decay-4-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+decay_plots[[4]]
+```
+:::
+
+With $\lambda = 0$ the boundary bends around small groups of training cells
+and adds fragments where there are none, among them a thin diagonal strip
+across the poorly segmented cells. With $\lambda = 0.01$ it still has
+holes in the band; with $\lambda = 0.1$ it is a smooth band that closes at
+large volumes. With $\lambda = 1$ the band's upper edge is gone, and the
+boundary is a single curve, not far from logistic regression's line. The
+table puts numbers on it:
+
+```{r decay-table}
+#| echo: false
+decay_kable
+```
+
+Without the penalty the sum of the squared estimates is
+`r big(decay_table$sum_sq[1])`: some hidden units are hard steps. With
+$\lambda = `r decays[2]`$ it falls to `r big(decay_table$sum_sq[2])`, and
+with $\lambda = `r decays[4]`$ to `r fmt(decay_table$sum_sq[4], 1)`. The
+training log loss rises with $\lambda$, from
+`r fmt(decay_table$train_loss[1], 3)` to
+`r fmt(decay_table$train_loss[4], 3)`. The test log loss of the
+unpenalized network is listed as infinite, and that is `nnet()`'s
+arithmetic, not the network's: `nnet()` returns a probability of exactly
+0 or 1 when $|f(x)| > 15$, and the hard steps put
+`r n_certain_wrong` test cells on the wrong side with $|f(x)|$ up to
+`r big(largest_f_wrong)`. Computed from the same weights by `log_loss()`,
+on the log scale, the test log loss is finite but large,
+`r fmt(exact_test_loss_0, 3)`. Among the penalized networks it is
+smallest,
+`r fmt(decay_table$test_loss[3], 3)`, at $\lambda = `r decays[3]`$. The test
+error rates differ less, from `r pct(test_error_range[1])` to
+`r pct(test_error_range[2])`. Choosing $\lambda$ by the test cells would
+make them validation data; the Tuning section chooses it by
+cross-validation instead.
+
+### Early stopping
+
+The figure follows `gradient_descent()` on a
+network with $K = 30$ hidden units, the previous lecture's most flexible,
+for 10,000 steps with $\eta = 1$ from `nnet()`'s starting weights,
+recording the log loss of the training cells and of the test cells every
+10 steps.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r stopping-plot}
+#| output: false
+# K = 30 hidden units: nnet()'s starting weights after the seed.
+stop_K <- 30
+set.seed(seed)
+stop_start <- runif(stop_K * 3 + stop_K + 1, min = -0.7, max = 0.7)
+W_stop <- matrix(stop_start[seq_len(stop_K * 3)], nrow = stop_K,
+                 byrow = TRUE)
+beta_stop <- tail(stop_start, stop_K + 1)
+
+# 1,000 blocks of 10 steps; the test log loss after each block.
+stop_eta <- 1
+stop_block <- 10
+stop_blocks <- 1000
+stopping <- tibble(step = stop_block * seq_len(stop_blocks),
+                   training = NA_real_, test = NA_real_)
+for (b in seq_len(stop_blocks)) {
+  run <- gradient_descent(W_stop, beta_stop, X, y, eta = stop_eta,
+                          steps = stop_block)
+  W_stop <- run$W
+  beta_stop <- run$beta
+  stopping$training[b] <- last(run$loss)
+  stopping$test[b] <- log_loss(W_stop, beta_stop, X_test, y_test)
+}
+
+# Where the test log loss is smallest, and where both end.
+best_stop <- slice_min(stopping, test, n = 1)
+stop_end <- slice_tail(stopping, n = 1)
+stopifnot(stop_end$test > best_stop$test + 0.002,
+          stop_end$training < best_stop$training,
+          best_stop$step < max(stopping$step) - 2000,
+          all(diff(stopping$training) < 0))
+
+stopping_long <- stopping |>
+  pivot_longer(c(training, test), names_to = "cells",
+               values_to = "loss") |>
+  mutate(cells = factor(cells, levels = c("training", "test"),
+                        labels = c("Training cells", "Test cells")))
+
+stopping_plot <- ggplot(stopping_long,
+                        aes(x = step, y = loss, color = cells,
+                            linetype = cells)) +
+  geom_vline(xintercept = best_stop$step, linetype = "dotted") +
+  geom_line(linewidth = 0.8) +
+  scale_color_manual(values = c("#0072B2", "#D55E00")) +
+  scale_linetype_manual(values = c("solid", "dashed")) +
+  scale_x_log10(breaks = 10^(1:4),
+                minor_breaks = 10^seq(1.5, 3.5, by = 1),
+                labels = scales::label_comma()) +
+  scale_y_continuous(breaks = seq(0.45, 0.51, by = 0.01),
+                     minor_breaks = seq(0.455, 0.505, by = 0.01)) +
+  coord_cartesian(xlim = c(10, stop_block * stop_blocks),
+                  ylim = c(0.45, 0.51), expand = FALSE) +
+  labs(x = "Step (log scale)", y = "Log loss", color = NULL,
+       linetype = NULL) +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.02, 0.03),
+        legend.justification = c(0, 0),
+        plot.margin = margin(5.5, 18, 5.5, 5.5))
+```
+:::
+
+```{r stopping-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+stopping_plot
+```
+
+The training log loss falls throughout, to
+`r fmt(stop_end$training, 3)` after `r big(stop_end$step)` steps. The test
+log loss falls with it at first, reaches its smallest value,
+`r fmt(best_stop$test, 3)`, after `r big(best_stop$step)` steps (the
+dotted line), and then rises to `r fmt(stop_end$test, 3)` while the
+training log loss keeps falling: the network has started fitting the
+training cells' noise. Gradient descent from small starting weights fits
+the broad pattern first and the details of the training data later, so
+stopping before the loss is minimized also regularizes. **Early stopping** ends the fit where the log loss
+of validation data, observations held out from the fit, is smallest. The
+test cells play that role in the figure only to show the shape; in
+practice the stopping step is chosen with validation data, and the test
+cells are used once, at the end.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+**Dropout** (Srivastava and coauthors, 2014) is a third regularizer, used
+in large networks. At each step of mini-batch gradient descent it sets
+each hidden unit's activation to 0 with some probability, a different
+random set of units each step, so that no unit can rely on a particular
+other unit being present; the network is then a kind of average of many
+thinned networks, much as a random forest averages trees grown on
+different random subsets. `nnet()` does not implement it.
+:::
+
+## Tuning
+
+The data are the training cells of the first figure. The number of hidden
+units $K$ and the weight decay $\lambda$ are both tuning parameters, and
+they interact: a large $K$ with a large $\lambda$ can be as smooth as a
+small $K$.
+
+### Cross-validation
+
+The training cells are split at random into 10 folds
+$\mathcal{F}_1, \ldots, \mathcal{F}_{10}$, the same folds for every
+setting. For each pair $(K, \lambda)$ in a grid, and each fold $\ell$, the
+network is fit, the best of three starts, to the other nine folds, and its
+probabilities $\hat p^{(-\ell)}(x_i)$ are computed for the cells in fold
+$\ell$. As in the cross-validation lecture,
+
+$$
+\text{CV}_{(10)}(K, \lambda) = \sum_{\ell=1}^{10}\frac{n_\ell}{n}
+\text{Err}_\ell,
+$$
+
+with $\text{Err}_\ell$ the error rate on fold $\ell$ and $n_\ell$ its
+number of cells; the cross-validation estimate of the log loss replaces
+$\text{Err}_\ell$ by the log loss on fold $\ell$.
+
+The heat maps show both estimates for every pair, with the chosen pair
+outlined. A cell reads "Inf" when some held-out cell was given probability
+exactly 0 of its own class.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r cv-plot}
+#| output: false
+# Ten folds of the training cells, the same for every setting.
+set.seed(seed)
+folds <- sample(rep(1:10, length.out = nrow(train)))
+
+# Held-out probabilities of WS for one setting: each fold's network, the
+# best of three starts, fit to the other nine folds.
+cv_probabilities <- function(K, lambda) {
+  p_hat <- numeric(nrow(train))
+  for (l in 1:10) {
+    one <- fit_best(K, decay = lambda, starts = 3,
+                    data = train[folds != l, ])
+    p_hat[folds == l] <- drop(predict(one, train[folds == l, ]))
+  }
+  p_hat
+}
+
+# The grid of settings.
+cv_grid <- expand_grid(K = c(1, 2, 3, 5, 10),
+                       lambda = c(0, 0.001, 0.01, 0.1, 1)) |>
+  mutate(p_hat = map2(K, lambda, cv_probabilities),
+         error = map_dbl(p_hat, function(p) {
+           mean((p > 0.5) != y_train)
+         }),
+         loss = map_dbl(p_hat, prob_log_loss, y = y_train))
+
+# The chosen setting: the smallest cross-validation log loss.
+best <- slice_min(cv_grid, loss, n = 1)
+stopifnot(nrow(best) == 1)
+best_error_setting <- slice_min(cv_grid, error, n = 1, with_ties = FALSE)
+stopifnot(best$error > best_error_setting$error)
+n_infinite <- sum(is.infinite(cv_grid$loss))
+n_infinite_0 <- sum(is.infinite(cv_grid$loss[cv_grid$lambda == 0]))
+stopifnot(n_infinite > 0, all(is.finite(best$loss)))
+
+# Standard error of an error rate near the chosen one, from n cells.
+cv_se <- sqrt(best$error * (1 - best$error) / nrow(train))
+near_best <- sum(cv_grid$error < best$error + cv_se)
+stopifnot(best$error - best_error_setting$error < cv_se)
+
+# The spread of the log loss estimates over K with lambda = 0.1.
+decay_row <- filter(cv_grid, lambda == 0.1)
+decay_row_range <- range(decay_row$loss)
+
+# Discrete axes, labeled as the values themselves.
+cv_cells <- cv_grid |>
+  select(-p_hat) |>
+  mutate(K_label = factor(K),
+         lambda_label = factor(format(lambda, scientific = FALSE,
+                                      drop0trailing = TRUE),
+                               levels = format(sort(unique(lambda)),
+                                               scientific = FALSE,
+                                               drop0trailing = TRUE)),
+         chosen = K == best$K & lambda == best$lambda,
+         loss_fill = if_else(is.finite(loss), loss, NA_real_),
+         loss_label = if_else(is.finite(loss),
+                              formatC(loss, format = "f", digits = 3),
+                              "Inf"),
+         error_label = paste0(formatC(100 * error, format = "f",
+                                      digits = 1), "%"))
+
+# One heat map, filled and labeled by one estimate; the label alone
+# carries the value, so no color legend.
+# The lightest tiles, the smallest third of the range, get black text.
+heat_map <- function(fill, label, cutoff) {
+  ggplot(cv_cells, aes(x = lambda_label, y = K_label)) +
+    geom_tile(aes(fill = {{ fill }}), color = "white") +
+    geom_tile(data = filter(cv_cells, chosen), fill = NA,
+              color = "black", linewidth = 1.2) +
+    geom_text(aes(label = {{ label }}, color = {{ fill }} < cutoff),
+              size = 3.8) +
+    scale_color_manual(values = c(`TRUE` = "black", `FALSE` = "white"),
+                       na.value = "white", guide = "none") +
+    scale_fill_viridis_c(option = "viridis", end = 0.85,
+                         na.value = "grey35", guide = "none",
+                         direction = -1) +
+    labs(x = expression("Weight decay " * lambda),
+         y = "Number of hidden units K") +
+    theme(panel.grid = element_blank())
+}
+light_cutoff <- function(x) {
+  x <- x[is.finite(x)]
+  min(x) + diff(range(x)) / 3
+}
+cv_loss_plot <- heat_map(loss_fill, loss_label,
+                         light_cutoff(cv_cells$loss_fill))
+cv_error_plot <- heat_map(error, error_label,
+                          light_cutoff(cv_cells$error))
+```
+:::
+
+::: {.panel-tabset}
+#### Log loss
+```{r cv-loss-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+cv_loss_plot
+```
+
+#### Error rate
+```{r cv-error-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+cv_error_plot
+```
+:::
+
+`r n_infinite` of the `r nrow(cv_grid)` settings have an infinite
+cross-validation log loss, `r n_infinite_0` of them without weight decay:
+a fold's network put some held-out cell on the wrong side with
+$|f(x)| > 15$, where `nnet()` returns a probability of exactly 0 of its
+own class, and the log loss of a probability of 0 is infinite. (With
+exact arithmetic it would be finite but large, as in the Weight decay
+section.) The smallest estimate of the log loss,
+`r fmt(best$loss, 3)`, is at $K = `r best$K`$ and
+$\lambda = `r best$lambda`$, the chosen setting; its estimate of the error
+rate is `r pct(best$error)`.
+
+The error rates are close together. A proportion near
+`r pct(best$error)` estimated from `r big(nrow(train))` cells has a
+standard error of about `r fmt(100 * cv_se, 1)` percentage points, and
+`r near_best` of the
+`r nrow(cv_grid)` settings, counting the chosen one, are within one
+standard error of the chosen one's error rate. The smallest estimate of
+the error rate, `r pct(best_error_setting$error)`, belongs to the
+`r if (best_error_setting$lambda == 0) "unpenalized" else "penalized"`
+network with $K = `r best_error_setting$K`$
+($\lambda = `r best_error_setting$lambda`$), whose
+cross-validation log loss is
+`r if (is.infinite(best_error_setting$loss)) "infinite" else fmt(best_error_setting$loss, 3)`;
+it differs from the chosen setting's by less than one standard error. The
+log loss uses the probabilities, not only which side of 0.5 they fall on,
+so it separates settings that the error rate cannot.
+
+The chosen network is refit to all the training cells:
+
+```{r tuned-fit}
+# The chosen setting, refit to every training cell, best of five starts.
+tuned_fit <- fit_best(best$K, decay = best$lambda)
+c(test_error = error_of(tuned_fit, test),
+  test_log_loss = log_loss_of(tuned_fit, test))
+```
+
+### Test error
+
+The table picks up the previous lecture's comparison: logistic regression,
+the previous lecture's $K = 3$ network without weight decay, and the tuned
+network, with cross-validation estimates from the same folds before the
+test values. The tuned network's cross-validation log loss is the
+smallest of the `r nrow(cv_grid)` settings', since it was chosen by it, and
+so is optimistic; its cross-validation error rate,
+`r pct(best$error)`, is not the smallest, which is
+`r pct(min(cv_grid$error))`. The test columns are the fair comparison.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r comparison-table}
+#| output: false
+# Logistic regression on the two inputs, and its held-out probabilities.
+logistic_fit <- glm(class ~ x1 + x2, data = train, family = binomial)
+p_logistic_cv <- numeric(nrow(train))
+for (l in 1:10) {
+  fold_fit <- glm(class ~ x1 + x2, data = train[folds != l, ],
+                  family = binomial)
+  p_logistic_cv[folds == l] <- predict(fold_fit, train[folds == l, ],
+                                       type = "response")
+}
+p_logistic_test <- predict(logistic_fit, test, type = "response")
+
+# The K = 3, lambda = 0 network's cross-validation estimates are in the
+# grid; the best of three starts on all the cells is the fit above.
+stopifnot(isTRUE(all.equal(fit_best(3, starts = 3)$wts, fit$wts)))
+row_3 <- filter(cv_grid, K == 3, lambda == 0)
+
+comparison <- tibble(
+  Model = c("Logistic regression", "Network, K = 3, no decay",
+            paste0("Tuned network, K = ", best$K, ", decay = ",
+                   best$lambda)),
+  cv_error = c(mean((p_logistic_cv > 0.5) != y_train), row_3$error,
+               best$error),
+  cv_loss = c(prob_log_loss(p_logistic_cv, y_train), row_3$loss,
+              best$loss),
+  test_error = c(mean((p_logistic_test > 0.5) != y_test),
+                 error_of(fit, test), error_of(tuned_fit, test)),
+  test_loss = c(prob_log_loss(p_logistic_test, y_test),
+                log_loss_of(fit, test), log_loss_of(tuned_fit, test))
+)
+stopifnot(all(comparison$cv_error[2:3] < comparison$cv_error[1]),
+          all(comparison$cv_loss[2:3] < comparison$cv_loss[1]),
+          all(comparison$test_error[2:3] < comparison$test_error[1]),
+          all(comparison$test_loss[2:3] < comparison$test_loss[1]))
+
+comparison_kable <- comparison |>
+  mutate(across(c(cv_error, test_error), function(x) {
+           paste0(formatC(100 * x, format = "f", digits = 1), "%")
+         }),
+         across(c(cv_loss, test_loss), function(x) {
+           formatC(x, format = "f", digits = 3)
+         })) |>
+  knitr::kable(col.names = c("Model", "CV error rate", "CV log loss",
+                             "Test error rate", "Test log loss"),
+               align = "lrrrr")
+
+# Standard error of a test error rate near the tuned network's.
+test_se <- sqrt(comparison$test_error[3] *
+                  (1 - comparison$test_error[3]) / nrow(test))
+stopifnot(abs(comparison$test_error[3] - comparison$test_error[2]) <
+            test_se)
+```
+:::
+
+```{r comparison-display}
+#| echo: false
+comparison_kable
+```
+
+Both networks beat logistic regression on every column: the tuned network
+misclassifies `r pct(comparison$test_error[3])` of the
+`r big(nrow(test))` test cells, against
+`r pct(comparison$test_error[1])` for logistic regression, and its test
+log loss is `r fmt(comparison$test_loss[3], 3)` against
+`r fmt(comparison$test_loss[1], 3)`. The two networks are close to each
+other: their test error rates differ by
+`r fmt(100 * abs(comparison$test_error[3] - comparison$test_error[2]), 1)`
+percentage points, less than the standard error of a test error rate near
+these, about `r fmt(100 * test_se, 1)` percentage points. On two inputs a
+band needs only a few hidden units, and weight decay's gain shows in the
+heat map rather than here: with $\lambda = `r decay_row$lambda[1]`$ every
+$K$ in the grid has a
+cross-validation log loss between `r fmt(decay_row_range[1], 3)` and
+`r fmt(decay_row_range[2], 3)`, so a generous $K$ costs little. The next
+lecture compares networks with the course's other classifiers on all of
+the study's measurements.
+
+## Conclusion
+
+A neural network's weights have no closed-form estimate, and its loss is
+not convex: swapping hidden units gives copies of every minimum, saturated
+units give flat regions, and different random starts stop at different
+local minima. The loss is the mean of per-observation losses, the log loss
+for a two-class response and the squared residual for a quantitative one,
+and it is minimized by following its gradient. Gradient descent takes
+steps $\theta \leftarrow \theta - \eta\nabla L(\theta)$; too small a
+learning rate crawls and too large a one overshoots.
+
+Backpropagation computes the gradient with the chain rule: a forward pass
+computes the activations and the output, the output error
+$\hat p_i - y_i$ gives the output weights' gradient, the logistic
+regression gradient with the activations as features, and the hidden
+errors, the output error passed back through $\beta_k$ and $g'$, give the
+hidden weights'. A numerical gradient checks it. Because the loss is a
+mean, a mini-batch's gradient is an unbiased estimate of it at a fraction
+of the cost; mini-batch and stochastic gradient descent take many cheap,
+noisy steps per epoch instead of one exact one.
+
+Flexible networks overfit, and two regularizers counter it: weight decay
+is the ridge penalty $\lambda\sum\theta_m^2$ on the weights, which shrinks
+every weight toward 0 at each step, and early stopping ends the fit where
+the validation loss is smallest. In practice, standardize the inputs, fit from
+several random starts and keep the best, and choose the number of hidden
+units and the weight decay together by cross-validation, judging the
+chosen network once on the test data.
+
+The next lecture, multilayer neural networks, stacks hidden layers, so
+that each layer's features are built from the previous layer's, and
+extends the output layer to more than two classes with the softmax
+function.

@@ -1,0 +1,1706 @@
+# Multilayer Neural Networks
+
+[Slides for this lecture](30-multilayer-neural-networks_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+library("nnet")
+theme_set(theme_bw())
+
+# The chapter's seed, the date the file was created; set before every fit
+# or draw that starts from random weights or splits observations.
+seed <- 20261120
+set.seed(seed)
+
+# Printed output wraps at 80 characters, with fixed rather than scientific
+# notation for small numbers.
+options(width = 80, scipen = 4)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits)
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A large number with a thousands separator, for prose.
+big <- function(x) {
+  format(round(x), big.mark = ",", scientific = FALSE, trim = TRUE)
+}
+
+# A number in LaTeX scientific notation, for use inside $...$.
+sci_math <- function(x, digits = 1) {
+  exponent <- floor(log10(abs(x)))
+  mantissa <- x / 10^exponent
+  paste0(formatC(mantissa, format = "f", digits = digits),
+         " \\times 10^{", exponent, "}")
+}
+
+# Color-blind-friendly (Okabe-Ito) colors and distinct shapes per class.
+class_colors <- c(PS = "#E69F00", WS = "#0072B2")
+class_shapes <- c(PS = 16, WS = 17)
+
+# Mean log loss of probabilities p_hat of the class coded 1, for responses
+# y coded 0 or 1: minus the mean log of the probability of the observed
+# class.
+prob_log_loss <- function(p_hat, y) {
+  -mean(log(ifelse(y == 1, p_hat, 1 - p_hat)))
+}
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **state** the neural network with two hidden layers, **define** each of
+its symbols, and **derive** its number of parameters,
+$K_1(p + 1) + K_2(K_1 + 1) + K_2 + 1$,
+- **derive** backpropagation for any number of hidden layers, from the
+output error $\hat p - y$ and the recursion
+$\boldsymbol{\Delta}^{(l)} = \left(\boldsymbol{\Delta}^{(l+1)}
+\mathbf{W}^{(l+1)}_{-0}\right) \odot g'\left(\mathbf{Z}^{(l)}\right)$, and
+**verify** it against a numerical gradient,
+- **explain** a deeper network's hidden layers as features built from
+features, **compare** a deeper network with a wider single layer of about
+the same number of weights, and **explain** vanishing gradients from the
+product of slopes $g'$ across layers and why the ReLU activation reduces
+them,
+- **define** the softmax output for $M$ classes, **show** that with
+$M = 2$ it is the logistic output, **derive** the gradient of the
+multi-class log loss, and **fit** a softmax network with `nnet()`,
+- **evaluate** neural networks against logistic regression, the lasso, a
+random forest and a support vector machine on a tabular dataset by
+cross-validation and test error rate and log loss, and **explain** what
+such a comparison does and does not show.
+:::
+
+This is the third of five lectures on neural networks. The first two fit
+networks with one hidden layer, with `nnet()` and from scratch. This
+lecture stacks hidden layers, extends backpropagation to them, asks what
+depth adds, gives the output layer more than two classes, and compares the
+networks with the course's other classifiers. The reading is ISLR2
+Sections 10.2 and 10.6.
+
+## Cell segmentation
+
+**Question.** As in the previous two lectures: can two measurements of a
+cell's outline tell whether imaging software segmented the cell well, and
+now, does a network with more than one hidden layer tell it better than a
+network with one?
+
+**Data.** The cells of the previous lectures, `modeldata::cells`, with the
+study's own training cells and test cells. The inputs are $x_1$ and $x_2$,
+the base-10 logarithms of a cell's ellipsoid volume and of its channel 2
+total intensity, standardized with the training cells' means and standard
+deviations. A cell is coded $y_i = 1$ when it is well segmented (`WS`) and
+$y_i = 0$ when it is poorly segmented (`PS`).
+
+::: {.callout-note collapse="true"}
+### Code
+```{r cells}
+#| output: false
+# Two explanatory variables, and the study's training and test cells.
+cells <- modeldata::cells |>
+  select(case, class,
+         volume = eq_ellipse_prolate_vol_ch_1,
+         intensity = total_inten_ch_2)
+train <- filter(cells, case == "Train")
+test <- filter(cells, case == "Test")
+
+# Means and standard deviations of the logs among the training cells.
+log_train <- log10(train[c("volume", "intensity")])
+center_train <- colMeans(log_train)
+s_train <- sapply(log_train, sd)
+
+# The inputs: standardized base-10 logs, with the training cells' values.
+add_x <- function(data) {
+  mutate(data,
+         x1 = (log10(volume) - center_train[["volume"]]) /
+           s_train[["volume"]],
+         x2 = (log10(intensity) - center_train[["intensity"]]) /
+           s_train[["intensity"]])
+}
+train <- add_x(train)
+test <- add_x(test)
+
+# The figures are drawn in the base-10 logs, labeled in the original
+# units: volume at 1-2-5 values, intensity at powers of 10 with minor lines
+# midway in log space.
+volume_breaks <- c(50, 100, 200, 500, 1000, 2000, 5000)
+intensity_breaks <- 10^(0:5)
+x_scale <- scale_x_continuous(breaks = log10(volume_breaks),
+                              minor_breaks = NULL,
+                              labels = scales::label_comma()(volume_breaks))
+y_scale <- scale_y_continuous(breaks = log10(intensity_breaks),
+                              minor_breaks = seq(0.5, 5.5, by = 1),
+                              labels = scales::label_comma()(
+                                intensity_breaks))
+x_limits <- log10(c(55, 7500))
+y_limits <- log10(c(0.7, 6e5))
+stopifnot(between(range(log10(cells$volume)), x_limits[1], x_limits[2]),
+          between(range(log10(cells$intensity)), y_limits[1],
+                  y_limits[2]))
+
+# The cells' axes, one standard deviation of each log the same length.
+cell_axes <- function() {
+  ggplot(mapping = aes(x = log10(volume), y = log10(intensity))) +
+    x_scale +
+    y_scale +
+    coord_fixed(ratio = s_train[["volume"]] / s_train[["intensity"]],
+                xlim = x_limits, ylim = y_limits, expand = FALSE) +
+    labs(x = "Ellipsoid volume (log scale)",
+         y = "Channel 2 total intensity (log scale)")
+}
+
+# The same with the class scales, the legend in the empty lower-right
+# corner.
+cell_base <- function() {
+  cell_axes() +
+    scale_color_manual(values = class_colors) +
+    scale_shape_manual(values = class_shapes) +
+    labs(color = "Class", shape = "Class") +
+    theme(legend.position = "inside",
+          legend.position.inside = c(0.97, 0.03),
+          legend.justification = c(1, 0))
+}
+
+# The points on top of any regions or lines drawn before them.
+cell_points <- function(data = train) {
+  geom_point(data = data, aes(color = class, shape = class),
+             size = 1.1, alpha = 0.8)
+}
+
+cell_plot <- cell_base() +
+  cell_points()
+
+# A grid evenly spaced in the logs, covering the plot, finer in intensity,
+# along which the boundaries are nearly flat.
+grid <- expand_grid(
+  log_volume = seq(x_limits[1], x_limits[2], length.out = 200),
+  log_intensity = seq(y_limits[1], y_limits[2], length.out = 500)
+) |>
+  mutate(volume = 10^log_volume,
+         intensity = 10^log_intensity) |>
+  add_x()
+
+# A fit's WS region shaded, its boundary p = 0.5 drawn, cells on top.
+region_plot <- function(p_grid, data = train) {
+  grid_fit <- mutate(grid, p_hat = p_grid)
+  cell_base() +
+    geom_raster(data = grid_fit,
+                aes(x = log_volume, y = log_intensity,
+                    fill = p_hat > 0.5),
+                alpha = 0.35) +
+    scale_fill_manual(values = c(`FALSE` = "transparent",
+                                 `TRUE` = "grey55"),
+                      guide = "none") +
+    geom_contour(data = grid_fit,
+                 aes(x = log_volume, y = log_intensity, z = p_hat),
+                 breaks = 0.5, color = "black") +
+    cell_points(data)
+}
+
+# The response coded 0 or 1, for the training and test cells.
+y_train <- as.numeric(train$class == "WS")
+y_test <- as.numeric(test$class == "WS")
+```
+:::
+
+```{r cell-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+cell_plot
+```
+
+The figure shows the `r big(nrow(train))` training cells. The
+well-segmented cells (triangles) sit in a band of high intensity that a
+line cannot follow; the first lecture's network with $K = 3$ hidden units
+enclosed the band with a boundary built from three smooth steps.
+
+## Two hidden layers
+
+The data are the training cells of the first figure.
+
+### Model
+
+A network with **two hidden layers** feeds the activations of the first
+hidden layer into a second hidden layer, and the second layer's into the
+output:
+
+$$
+\begin{aligned}
+A^{(1)}_k &= g\left(w^{(1)}_{k0} + \sum_{j=1}^p w^{(1)}_{kj}x_j\right),
+\qquad k = 1, \ldots, K_1, \\
+A^{(2)}_q &= g\left(w^{(2)}_{q0} + \sum_{k=1}^{K_1}
+w^{(2)}_{qk}A^{(1)}_k\right),
+\qquad q = 1, \ldots, K_2, \\
+f(x) &= \beta_0 + \sum_{q=1}^{K_2}\beta_qA^{(2)}_q,
+\end{aligned}
+$$
+
+where
+
+- $x = (x_1, \ldots, x_p)$ is a value of the $p$ inputs,
+- $K_1$ and $K_2$ are the numbers of hidden units in the first and second
+hidden layers, the first layer's units indexed $k$ and the second's $q$
+(not ISLR2's $\ell$, which indexes the folds of cross-validation in these
+notes),
+- $w^{(1)}_{k0}$ and $w^{(1)}_{kj}$ are the intercept and weights of unit
+$k$ of the first hidden layer, one weight per input,
+- $w^{(2)}_{q0}$ and $w^{(2)}_{qk}$ are the intercept and weights of unit
+$q$ of the second hidden layer, one weight per unit of the first layer,
+- $A^{(1)}_k$ and $A^{(2)}_q$ are the activations of the two layers'
+units at $x$, the superscript in parentheses naming the layer (not a
+power),
+- $g$ is the activation function, the same in both layers, and
+- $\beta_0$ and $\beta_q$ are the intercept and weights of the output.
+
+With two classes the output layer is the first lecture's:
+$Y_i \mid x_i \stackrel{ind}{\sim} \text{Bernoulli}\left[p(x_i)\right]$
+with $p(x) = e^{f(x)}/\left(1 + e^{f(x)}\right)$, and the weights minimize
+the training log loss $L(\theta)$, the mean over the training observations
+of $L_i(\theta) = -\left\{y_i\log p(x_i) + (1 - y_i)\log\left[1 -
+p(x_i)\right]\right\}$, with $\theta$ all of the network's weights. More
+layers repeat the second line, each layer taking the previous layer's
+activations as its inputs.
+
+### Parameter count
+
+Each unit of the first layer has an intercept and $p$ weights, each unit
+of the second layer an intercept and $K_1$ weights, and the output an
+intercept and $K_2$ weights:
+
+$$
+K_1(p + 1) + K_2(K_1 + 1) + K_2 + 1.
+$$
+
+```{r count-setup}
+#| include: false
+# The two-layer network of this lecture on the cells, and the single-layer
+# network with nearly the same number of weights.
+p_cells <- 2
+K_1 <- 6
+K_2 <- 4
+n_deep <- K_1 * (p_cells + 1) + K_2 * (K_1 + 1) + K_2 + 1
+K_wide <- 12
+n_wide <- K_wide * (p_cells + 2) + 1
+stopifnot(abs(n_wide - n_deep) <= p_cells + 2)
+```
+
+The second term is the new one, and it is a product: every unit of the
+second layer is connected to every unit of the first. For the cells, with
+$p = `r p_cells`$, $K_1 = `r K_1`$ and $K_2 = `r K_2`$, the count is
+$`r K_1`(`r p_cells` + 1) + `r K_2`(`r K_1` + 1) + `r K_2` + 1 =
+`r n_deep`$. A single layer, with $K(p + 2) + 1$ weights, comes nearest
+with $K = `r K_wide`$ units and $`r n_wide`$ weights.
+
+### Forward pass
+
+In matrices, with $n$ observations: the inputs are
+$\mathbf{A}^{(0)} = \mathbf{X}$, the $n \times (p + 1)$ model matrix with a
+column of ones, and for each layer $l = 1, 2, \ldots$
+
+$$
+\mathbf{Z}^{(l)} = \mathbf{A}^{(l-1)}\mathbf{W}^{(l)\top},
+\qquad
+\mathbf{A}^{(l)} = \left[\mathbf{1}, g\left(\mathbf{Z}^{(l)}\right)\right],
+$$
+
+where
+
+- $\mathbf{W}^{(l)}$ is the $K_l \times (K_{l-1} + 1)$ matrix of layer
+$l$'s weights, one row per unit, as $\mathbf{W}$ was in the previous
+lecture, with $K_0 = p$,
+- $\mathbf{Z}^{(l)}$ is the $n \times K_l$ matrix of the linear
+combinations $z^{(l)}_{ik}$ that layer $l$'s units compute, and
+- $\mathbf{A}^{(l)}$ is the $n \times (K_l + 1)$ matrix of layer $l$'s
+activations, with a column of ones $\mathbf{1}$ for the next layer's
+intercepts, $g$ applied to each entry.
+
+With $H$ hidden layers, the output layer is layer $H + 1$: its weights
+$\mathbf{W}^{(H+1)}$ are the row $(\beta_0, \beta_1, \ldots, \beta_{K_H})$,
+$\mathbf{Z}^{(H+1)}$ is the $n \times 1$ matrix of outputs $f(x_i)$, and
+the logistic function turns it into the probabilities $\hat p$. ($H$
+counts hidden layers, because $L$ is the loss.)
+
+`forward()` computes this pass for any number of layers. The weights are a
+list of matrices, `weights[[l]]` $= \mathbf{W}^{(l)}$, and $\mathbf{A}^{(l)}$
+is `A[[l + 1]]`, since R counts from 1. With `backprop()` below, it
+generalizes the previous lecture's `log_loss()` and `gradient()` from one
+hidden layer to a list of weight matrices.
+
+```{r forward}
+# Sigmoid activation, and its slope g'(z) = g(z)[1 - g(z)].
+sigmoid <- list(g = plogis,
+                slope = function(z) {
+                  plogis(z) * (1 - plogis(z))
+                })
+
+# Forward pass: each layer's linear combinations Z and activations A;
+# A[[1]] is X, and the last A is the vector of probabilities.
+forward <- function(weights, X, act = sigmoid) {
+  A <- list(X)
+  Z <- list()
+  H <- length(weights) - 1
+  for (l in seq_len(H + 1)) {
+    Z[[l]] <- A[[l]] %*% t(weights[[l]])
+    if (l <= H) {
+      A[[l + 1]] <- cbind(1, act$g(Z[[l]]))
+    } else {
+      A[[l + 1]] <- plogis(Z[[l]])
+    }
+  }
+  list(A = A, Z = Z)
+}
+```
+
+## Backpropagation
+
+The data are the training cells, as the model matrix $\mathbf{X}$ with a
+column of ones and the inputs $x_1$ and $x_2$, and the response vector
+$y$ of 0s and 1s. The previous lecture derived the gradient for one hidden
+layer; the same chain rule, applied one layer at a time, gives it for
+any number.
+
+### Output layer
+
+Write $\delta^{(l)}_{ik} = \partial L_i/\partial z^{(l)}_{ik}$, the
+**error** of unit $k$ of layer $l$ for observation $i$: how the
+observation's loss changes with the linear combination the unit computes.
+At the output, layer $H + 1$, the previous lecture found
+
+$$
+\delta^{(H+1)}_i = \frac{\partial L_i}{\partial f_i} = \hat p_i - y_i,
+$$
+
+the output error $e_i$. In matrices, $\boldsymbol{\Delta}^{(H+1)} =
+\hat p - y$, an $n \times 1$ matrix.
+
+### Hidden layers
+
+A unit $k$ of hidden layer $l$ reaches the loss only through the units $q$
+of layer $l + 1$, each of which receives its activation $A^{(l)}_{ik} =
+g(z^{(l)}_{ik})$ with weight $w^{(l+1)}_{qk}$, as in the two-layer model.
+The chain rule sums over those routes:
+
+$$
+\delta^{(l)}_{ik} = \frac{\partial L_i}{\partial z^{(l)}_{ik}}
+= \sum_{q=1}^{K_{l+1}}
+\frac{\partial L_i}{\partial z^{(l+1)}_{iq}}\,
+\frac{\partial z^{(l+1)}_{iq}}{\partial A^{(l)}_{ik}}\,
+\frac{\partial A^{(l)}_{ik}}{\partial z^{(l)}_{ik}}
+= \left(\sum_{q=1}^{K_{l+1}}\delta^{(l+1)}_{iq}\,w^{(l+1)}_{qk}\right)
+g'\left(z^{(l)}_{ik}\right).
+$$
+
+A weight $w^{(l)}_{kj}$ enters only $z^{(l)}_{ik} =
+\sum_{j=0}^{K_{l-1}} w^{(l)}_{kj}A^{(l-1)}_{ij}$, with $A^{(l-1)}_{i0} = 1$
+for the intercept, so
+
+$$
+\frac{\partial L_i}{\partial w^{(l)}_{kj}} = \delta^{(l)}_{ik}
+A^{(l-1)}_{ij}.
+$$
+
+In matrices, with $\boldsymbol{\Delta}^{(l)}$ the $n \times K_l$ matrix of
+the errors $\delta^{(l)}_{ik}$:
+
+$$
+\boldsymbol{\Delta}^{(l)} = \left(\boldsymbol{\Delta}^{(l+1)}
+\mathbf{W}^{(l+1)}_{-0}\right) \odot g'\left(\mathbf{Z}^{(l)}\right),
+\qquad
+\nabla_{\mathbf{W}^{(l)}}L = \frac1n\boldsymbol{\Delta}^{(l)\top}
+\mathbf{A}^{(l-1)},
+$$
+
+where
+
+- $\mathbf{W}^{(l+1)}_{-0}$ is $\mathbf{W}^{(l+1)}$ without its first
+column, the intercepts, which no unit of layer $l$ feeds,
+- $\odot$ multiplies two matrices of the same size entry by entry, and
+- $\nabla_{\mathbf{W}^{(l)}}L$ is the $K_l \times (K_{l-1} + 1)$ matrix of
+partial derivatives of $L$, laid out like $\mathbf{W}^{(l)}$.
+
+With one hidden layer ($H = 1$) these are the previous lecture's
+formulas, whose $\boldsymbol{\Delta}$ and $\mathbf{A}$ are
+$\boldsymbol{\Delta}^{(1)}$ and $\mathbf{A}^{(1)}$ here:
+$\boldsymbol{\Delta}^{(2)} = e$ and $\mathbf{W}^{(2)}_{-0} = (\beta_1,
+\ldots, \beta_K)$, so $\delta^{(1)}_{ik} = e_i\beta_kg'(z_{ik})$.
+**Backpropagation** is the forward pass, then the output error, then the
+recursion run backward from the output to the first hidden layer, each
+layer's gradient its errors times what feeds it:
+
+```{r backprop}
+# Gradient of the mean log loss: errors from the output back to layer 1.
+backprop <- function(weights, X, y, act = sigmoid) {
+  pass <- forward(weights, X, act)
+  H <- length(weights) - 1
+  grads <- list()
+  delta <- pass$A[[H + 2]] - y
+  for (l in (H + 1):1) {
+    grads[[l]] <- crossprod(delta, pass$A[[l]]) / nrow(X)
+    if (l > 1) {
+      delta <- (delta %*% weights[[l]][, -1, drop = FALSE]) *
+        act$slope(pass$Z[[l - 1]])
+    }
+  }
+  grads
+}
+```
+
+### Numerical check
+
+As in the previous lecture, central differences of the loss approximate
+each partial derivative. Starting weights are drawn as `nnet()` draws
+them, uniformly from $-0.7$ to $0.7$.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r check-helpers}
+#| output: false
+# Starting weights for layers of the given sizes (inputs, hidden units of
+# each layer, outputs), uniform on (-rang, rang).
+start_weights <- function(sizes, rang = 0.7) {
+  lapply(seq_len(length(sizes) - 1), function(l) {
+    matrix(runif(sizes[l + 1] * (sizes[l] + 1), min = -rang, max = rang),
+           nrow = sizes[l + 1])
+  })
+}
+
+# Probabilities of the class coded 1, and the mean log loss.
+net_prob <- function(weights, X, act = sigmoid) {
+  pass <- forward(weights, X, act)
+  drop(pass$A[[length(pass$A)]])
+}
+log_loss <- function(weights, X, y, act = sigmoid) {
+  prob_log_loss(net_prob(weights, X, act), y)
+}
+
+# Central differences of the log loss, one weight at a time, in the order
+# of unlist(weights).
+numerical_gradient <- function(weights, X, y, h = 1e-5) {
+  theta <- unlist(weights)
+  rebuild <- function(theta) {
+    relist(theta, skeleton = weights)
+  }
+  sapply(seq_along(theta), function(m) {
+    u <- replace(numeric(length(theta)), m, h)
+    (log_loss(rebuild(theta + u), X, y) -
+       log_loss(rebuild(theta - u), X, y)) / (2 * h)
+  })
+}
+```
+:::
+
+At starting weights for the network with $K_1 = `r K_1`$ and
+$K_2 = `r K_2`$, the largest of the `r n_deep` partial derivatives and the
+largest difference between backpropagation and central differences:
+
+```{r gradient-check}
+# Inputs with a column of ones, and the class coded 0 or 1.
+X <- cbind(1, train$x1, train$x2)
+y <- y_train
+
+# Backpropagation against central differences, at starting weights.
+set.seed(seed)
+weights_start <- start_weights(c(2, K_1, K_2, 1))
+backprop_grad <- unlist(backprop(weights_start, X, y))
+numerical <- numerical_gradient(weights_start, X, y)
+c(largest = max(abs(backprop_grad)),
+  difference = max(abs(backprop_grad - numerical)))
+```
+
+```{r gradient-check-test}
+#| include: false
+stopifnot(length(backprop_grad) == n_deep,
+          max(abs(backprop_grad - numerical)) < 1e-8)
+```
+
+The two agree to $`r sci_math(max(abs(backprop_grad - numerical)))`$,
+against partial derivatives as large as
+$`r sci_math(max(abs(backprop_grad)))`$.
+
+## Fitting
+
+The data are the training cells. The previous lecture's gradient descent
+needed a learning rate chosen by trial, and with a fixed rate it was
+still short of `nnet()`'s minimum after thousands of steps.
+
+### Adaptive learning rate
+
+The fits below minimize the previous lecture's weight decay criterion
+divided by $n$,
+
+$$
+L(\theta) + \frac{\lambda}{n}\sum_m\theta_m^2,
+\qquad
+\text{with gradient} \quad \nabla L(\theta) + \frac{2\lambda}{n}\theta,
+$$
+
+where
+
+- $\theta_m$ runs over all the weights, intercepts included, and
+- $\lambda \ge 0$ is the weight decay, `nnet()`'s `decay`.
+
+Each step tries $\theta - \eta\nabla$, with $\eta$ the learning rate and
+$\nabla$ the criterion's gradient. If the criterion falls, the step is
+kept and $\eta$ grows by 10%; if it does not, the step is rejected and
+$\eta$ is halved. This is a version of the **bold driver** rule: a rate
+that is too large is cut until steps succeed, and one that is too small
+grows until they start to fail, so the starting rate, 1, is arbitrary.
+
+```{r train-network}
+# Gradient descent with weight decay lambda; the learning rate grows by
+# 10% after a step that lowers the criterion and halves after one that
+# would not, which is then not taken.
+train_network <- function(weights, X, y, lambda = 0, steps = 2000,
+                          eta = 1, act = sigmoid) {
+  criterion <- function(w) {
+    log_loss(w, X, y, act) + lambda * sum(unlist(w)^2) / nrow(X)
+  }
+  current <- criterion(weights)
+  for (t in seq_len(steps)) {
+    grads <- backprop(weights, X, y, act)
+    trial <- Map(function(W, G) {
+      W - eta * (G + 2 * lambda * W / nrow(X))
+    }, weights, grads)
+    if (criterion(trial) < current) {
+      weights <- trial
+      current <- criterion(trial)
+      eta <- 1.1 * eta
+    } else {
+      eta <- eta / 2
+    }
+  }
+  structure(weights, criterion = current)
+}
+```
+
+Because a network's loss has local minima, each fit keeps the best of
+several random starts, as `nnet()`'s fits did in the previous lectures:
+
+```{r fit-network}
+# Several starts from random weights, after set.seed(seed) so that every
+# call is reproducible; keep the smallest criterion.
+fit_network <- function(sizes, X, y, lambda = 0, starts = 5, ...) {
+  set.seed(seed)
+  fits <- lapply(seq_len(starts), function(s) {
+    train_network(start_weights(sizes), X, y, lambda = lambda, ...)
+  })
+  criteria <- sapply(fits, attr, which = "criterion")
+  fits[[which.min(criteria)]]
+}
+```
+
+### Two-layer fit
+
+The first lecture's single layer with $K = 3$ and the two-layer network
+with $K_1 = `r K_1`$ and $K_2 = `r K_2`$, both fit by `fit_network()`,
+best of five starts of 2,000 steps, with $\lambda = 0.01$, the weight
+decay the previous lecture chose by cross-validation for the single layer
+with $K = 3$ (it is not tuned for the two-layer network):
+
+```{r deep-fit}
+# One hidden layer of 3 units, and two hidden layers of 6 and 4 units.
+X_test <- cbind(1, test$x1, test$x2)
+narrow_fit <- fit_network(c(2, 3, 1), X, y, lambda = 0.01)
+deep_fit <- fit_network(c(2, K_1, K_2, 1), X, y, lambda = 0.01)
+sapply(list(single = narrow_fit, two_layer = deep_fit), function(w) {
+  c(train_log_loss = log_loss(w, X, y),
+    test_error = mean((net_prob(w, X_test) > 0.5) != y_test))
+})
+```
+
+```{r deep-plot}
+#| include: false
+X_grid <- cbind(1, grid$x1, grid$x2)
+narrow_plot <- region_plot(net_prob(narrow_fit, X_grid))
+deep_plot <- region_plot(net_prob(deep_fit, X_grid))
+```
+
+The tabs show the two networks' regions classified `WS` and boundaries
+$\hat p(x) = 0.5$.
+
+::: {.panel-tabset}
+#### Single layer, K = 3
+```{r narrow-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+narrow_plot
+```
+
+#### Two layers, K1 = `r K_1`, K2 = `r K_2`
+```{r deep-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.6
+deep_plot
+```
+:::
+
+The two boundaries enclose the same band and differ where there are few
+training cells or none, at the ends of the band and above it. Their
+training log losses and test error rates are in the Width and depth table
+below.
+
+## Depth
+
+The data are the training cells, and the network is the two-layer fit of
+the previous section.
+
+### Learned features
+
+The tabs shade the activation of every hidden unit of the two-layer fit
+over the cells' plot, from white (activation 0) to grey (activation 1),
+with a dashed line where it is 0.5: the `r K_1` units of the first hidden
+layer, then the `r K_2` units of the second.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r feature-plot}
+#| output: false
+# Activations of both hidden layers over the grid.
+grid_pass <- forward(deep_fit, X_grid)
+layer_long <- function(layer) {
+  A <- grid_pass$A[[layer + 1]][, -1]
+  colnames(A) <- paste("Unit", seq_len(ncol(A)))
+  bind_cols(select(grid, log_volume, log_intensity), as_tibble(A)) |>
+    pivot_longer(starts_with("Unit"), names_to = "unit",
+                 values_to = "activation")
+}
+
+# One panel per unit: activation shaded, its 0.5 contour dashed.
+feature_plot <- function(layer, ncol) {
+  units <- layer_long(layer)
+  cell_axes() +
+    geom_raster(data = units,
+                aes(x = log_volume, y = log_intensity, fill = activation),
+                alpha = 0.6) +
+    scale_fill_gradient(low = "white", high = "grey35",
+                        limits = c(0, 1), guide = "none") +
+    geom_contour(data = units,
+                 aes(x = log_volume, y = log_intensity, z = activation),
+                 breaks = 0.5, color = "black", linetype = "dashed") +
+    facet_wrap(~ unit, ncol = ncol) +
+    theme(axis.text.x = element_text(angle = 90, vjust = 0.5,
+                                     hjust = 1))
+}
+layer_1_plot <- feature_plot(1, ncol = 3)
+layer_2_plot <- feature_plot(2, ncol = 2)
+```
+:::
+
+::: {.panel-tabset}
+#### Layer 1
+```{r layer-1-figure}
+#| echo: false
+#| fig-width: 7.5
+#| fig-height: 5.6
+layer_1_plot
+```
+
+#### Layer 2
+```{r layer-2-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 5.6
+layer_2_plot
+```
+:::
+
+Every first-layer unit is a smooth step across a straight line, as in the
+first lecture: its activation is $g$ of one linear combination of $x_1$
+and $x_2$. A second-layer unit is $g$ of a linear combination of those
+steps, so its 0.5 contour is a curve, not a line.
+
+### Composed features
+
+The first lecture read a single-layer network as a logistic regression on
+features it learned, the activations $A_k$. With two layers, the output is
+a logistic regression on the second layer's activations, and each of those
+is a learned function of the first layer's: the network builds **features
+of features**, as feature engineering builds a product $x_1x_2$ from the
+explanatory variables, but with both levels estimated from the data.
+
+### Width and depth
+
+The table compares the single layer with $K = 3$, a single layer with
+$K = `r K_wide`$ units and `r n_wide` weights, and the two-layer network
+with `r n_deep` weights, all fit by `fit_network()` with $\lambda = 0.01$,
+best of five starts.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r width-table}
+#| output: false
+# A single layer with nearly as many weights as the two-layer network.
+wide_fit <- fit_network(c(2, K_wide, 1), X, y, lambda = 0.01)
+net_fits <- list(narrow_fit, wide_fit, deep_fit)
+
+# Per-cell test losses, for the standard error of a difference.
+cell_losses <- function(weights) {
+  p_hat <- net_prob(weights, X_test)
+  -log(ifelse(y_test == 1, p_hat, 1 - p_hat))
+}
+width_table <- tibble(
+  Network = c("Single layer, K = 3",
+              paste0("Single layer, K = ", K_wide),
+              paste0("Two layers, K1 = ", K_1, ", K2 = ", K_2)),
+  Weights = sapply(net_fits, function(w) {
+    length(unlist(w))
+  }),
+  train_loss = sapply(net_fits, function(w) {
+    log_loss(w, X, y)
+  }),
+  test_loss = sapply(net_fits, function(w) {
+    log_loss(w, X_test, y_test)
+  }),
+  test_error = sapply(net_fits, function(w) {
+    mean((net_prob(w, X_test) > 0.5) != y_test)
+  })
+)
+stopifnot(identical(width_table$Weights, c(13L, as.integer(n_wide),
+                                           as.integer(n_deep))))
+
+# Difference in test log loss, wide minus deep, and its standard error
+# from the per-cell differences.
+loss_difference <- cell_losses(wide_fit) - cell_losses(deep_fit)
+difference_mean <- mean(loss_difference)
+difference_se <- sd(loss_difference) / sqrt(length(loss_difference))
+stopifnot(abs(difference_mean) < 2 * difference_se)
+
+width_kable <- width_table |>
+  mutate(across(c(train_loss, test_loss), function(x) {
+           formatC(x, format = "f", digits = 3)
+         }),
+         test_error = paste0(formatC(100 * test_error, format = "f",
+                                     digits = 1), "%")) |>
+  knitr::kable(col.names = c("Network", "Weights", "Training log loss",
+                             "Test log loss", "Test error rate"),
+               align = "lrrrr")
+```
+:::
+
+```{r width-figure}
+#| echo: false
+width_kable
+```
+
+The training log losses are within
+`r fmt(diff(range(width_table$train_loss)), 3)` of each other. Between the
+wide single layer and the two-layer network, which have nearly the same
+number of weights, the test log loss differs by
+`r fmt(abs(difference_mean), 4)`, with a standard error of
+`r fmt(difference_se, 4)` from the `r big(nrow(test))` paired test-cell
+losses (a standard error that reflects the sample of test cells, not the
+random starts): no difference the test cells can detect. On these two
+inputs depth gains nothing detectable over width.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+Depth matters when the function to be learned is a composition, a
+function of a few functions of the inputs, as an image's class is a
+function of its shapes and the shapes are functions of edges. The
+**universal approximation theorem** (Cybenko, 1989; Hornik, 1991),
+mentioned in the first lecture, says a single hidden layer with enough
+units can approximate any continuous function on a closed, bounded set of
+inputs, so depth is never needed to *represent* a function. Results on
+**depth separation** (Telgarsky, 2016; Eldan and Shamir, 2016) construct
+functions that a deeper network represents with few units and that a
+shallower one needs exponentially many units to approximate. Neither says
+which functions real data follow or whether fitting finds the weights.
+See *Deep Learning* (Goodfellow, Bengio, and Courville, 2016),
+Section 6.4.
+:::
+
+## Vanishing gradients
+
+```{r vanishing-setup}
+#| include: false
+# Five hidden layers of ten units; 20 sets of starting weights.
+n_hidden_deep <- 5
+width_deep <- 10
+n_starts_deep <- 20
+deep_sizes <- c(2, rep(width_deep, n_hidden_deep), 1)
+n_layers <- length(deep_sizes) - 1
+```
+
+The data are the training cells. The network is deeper than any so far:
+$H = `r n_hidden_deep`$ hidden layers of `r width_deep` units each, at
+starting weights. Unrolling the recursion of the Backpropagation section,
+layer 1's errors are the output error multiplied, layer by layer, by a
+weight matrix $\mathbf{W}^{(l+1)}_{-0}$ and by the slopes
+$g'\left(\mathbf{Z}^{(l)}\right)$: a product of $H$ weight matrices and
+$H$ slopes.
+
+A sigmoid's slope is at most $g'(0) = \tfrac14$, so the slopes alone shrink
+the error by at least a factor of 4 per layer, $4^{H} =
+`r big(4^n_hidden_deep)`$ over `r n_hidden_deep` layers. The weights
+multiply it by their own sizes, which may or may not make up for that
+(large weights can make the gradient explode instead). The ReLU,
+$g(z) = (z)_+$, has slope 1 on an active unit ($z > 0$) and 0 otherwise,
+so on active units its slope does not shrink the error.
+
+The figure shows the size of the gradient of each layer's weights, the
+root mean square of the entries of $\nabla_{\mathbf{W}^{(l)}}L$, layer
+`r n_layers` being the output, with sigmoid and with ReLU hidden units,
+each the median over `r n_starts_deep` sets of starting weights; the two
+activations use the same starting weights.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r vanishing-plot}
+#| output: false
+# ReLU activation, and its slope: 1 where the unit is active, else 0.
+relu <- list(g = function(z) {
+               pmax(z, 0)
+             },
+             slope = function(z) {
+               1 * (z > 0)
+             })
+
+rms <- function(G) {
+  sqrt(mean(G^2))
+}
+set.seed(seed)
+gradient_sizes <- map_dfr(seq_len(n_starts_deep), function(s) {
+  weights <- start_weights(deep_sizes)
+  tibble(start = s, layer = seq_len(n_layers),
+         Sigmoid = sapply(backprop(weights, X, y, sigmoid), rms),
+         ReLU = sapply(backprop(weights, X, y, relu), rms))
+}) |>
+  pivot_longer(c(Sigmoid, ReLU), names_to = "activation",
+               values_to = "size") |>
+  group_by(activation, layer) |>
+  summarize(size = median(size), .groups = "drop") |>
+  mutate(activation = factor(activation, levels = c("Sigmoid", "ReLU")))
+
+# The ratio of the output layer's gradient size to the first layer's.
+size_of <- function(act, l) {
+  gradient_sizes$size[gradient_sizes$activation == act &
+                        gradient_sizes$layer == l]
+}
+shrink_sigmoid <- size_of("Sigmoid", n_layers) / size_of("Sigmoid", 1)
+shrink_relu <- size_of("ReLU", n_layers) / size_of("ReLU", 1)
+stopifnot(shrink_sigmoid > 4^n_hidden_deep,
+          shrink_sigmoid > 100 * shrink_relu,
+          all(diff(gradient_sizes$size[gradient_sizes$activation ==
+                                         "Sigmoid"]) > 0))
+
+vanishing_plot <- ggplot(gradient_sizes,
+                         aes(x = layer, y = size, color = activation,
+                             shape = activation, linetype = activation)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c(Sigmoid = "#0072B2", ReLU = "#009E73")) +
+  scale_linetype_manual(values = c(Sigmoid = "solid", ReLU = "dashed")) +
+  scale_x_continuous(breaks = seq_len(n_layers), minor_breaks = NULL) +
+  scale_y_log10(breaks = 10^(-4:-1),
+                minor_breaks = 10^seq(-3.5, -1.5, by = 1),
+                labels = scales::label_log()) +
+  coord_cartesian(xlim = c(0.7, n_layers + 0.3), ylim = 10^c(-4.5, -0.5),
+                  expand = FALSE) +
+  labs(x = paste0("Layer (", n_layers, " is the output)"),
+       y = "Gradient size (log scale)",
+       color = "Hidden units", shape = "Hidden units",
+       linetype = "Hidden units") +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.97, 0.03),
+        legend.justification = c(1, 0))
+```
+:::
+
+```{r vanishing-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+vanishing_plot
+```
+
+With sigmoid hidden units the gradient shrinks at every layer going back
+from the output, and the output layer's gradient is
+`r big(shrink_sigmoid)` times the first hidden layer's, more than
+$4^{`r n_hidden_deep`}$: at these starting weights the weights do not make
+up for the slopes. With ReLU units the ratio is `r fmt(shrink_relu, 1)`.
+This, with its cheap slope, is why ReLU is the usual activation in deep
+networks; the two-layer network above is shallow enough for the sigmoid.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+Deep networks also counter vanishing (and exploding) gradients by scaling
+the starting weights to each layer's width (Glorot and Bengio, 2010; He
+and coauthors, 2015), by **batch normalization**, which standardizes each
+layer's linear combinations over a mini-batch (Ioffe and Szegedy, 2015),
+and by **residual connections**, which add a layer's input to its output
+so that the error has a path back that skips the slopes (He and
+coauthors, 2016).
+:::
+
+## Softmax output
+
+A second dataset, because the cells have two classes.
+
+### Scats
+
+**Question.** Can measurements of a scat (a sample of animal feces) found
+on a trail tell which carnivore left it?
+
+**Data.** `modeldata::scat` holds `r nrow(modeldata::scat)` scats
+collected in coastal California, each identified by DNA as from a bobcat,
+a coyote, or a gray fox (Reid, 2015, *Wildlife Biology*). This lecture
+uses six continuous, mostly complete measurements: `Length`, `Diameter`,
+`Mass`, the carbon and nitrogen isotope ratios `d13C` and `d15N`, and the
+carbon-to-nitrogen ratio `CN`. The observations are **scats**; the
+`r nrow(drop_na(select(modeldata::scat, Length:CN, -Taper, -TI)))` with
+all six recorded are split at random into training scats (two thirds) and
+test scats.
+
+```{r scat}
+# Six measurements, complete cases, and a random two-thirds training set.
+scat <- modeldata::scat |>
+  select(Species, Length, Diameter, Mass, d13C, d15N, CN) |>
+  drop_na()
+set.seed(seed)
+in_train <- sample(nrow(scat), round(2 * nrow(scat) / 3))
+scat_train <- scat[in_train, ]
+scat_test <- scat[-in_train, ]
+count(scat_train, Species)
+```
+
+The tabs show the training scats on two pairs of measurements: the two
+isotope ratios, and diameter and mass.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r scat-plot}
+#| output: false
+# Three Okabe-Ito colors and shapes, one per species.
+species_colors <- c(bobcat = "#E69F00", coyote = "#0072B2",
+                    gray_fox = "#009E73")
+species_shapes <- c(bobcat = 16, coyote = 17, gray_fox = 15)
+species_scales <- list(
+  scale_color_manual(values = species_colors),
+  scale_shape_manual(values = species_shapes),
+  labs(color = "Species", shape = "Species")
+)
+stopifnot(between(range(scat_train$d13C), -30, -18),
+          between(range(scat_train$d15N), 0, 19),
+          between(range(scat_train$Diameter), 5, 30),
+          between(range(scat_train$Mass), 0.5, 60))
+
+isotope_plot <- ggplot(scat_train,
+                       aes(x = d13C, y = d15N, color = Species,
+                           shape = Species)) +
+  geom_point(size = 2, alpha = 0.8) +
+  species_scales +
+  scale_x_continuous(breaks = seq(-30, -18, by = 2),
+                     minor_breaks = seq(-29, -19, by = 2)) +
+  scale_y_continuous(breaks = seq(0, 20, by = 5),
+                     minor_breaks = seq(2.5, 17.5, by = 5)) +
+  coord_cartesian(xlim = c(-30, -18), ylim = c(0, 20), expand = FALSE) +
+  labs(x = "Carbon isotope ratio d13C",
+       y = "Nitrogen isotope ratio d15N") +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.03, 0.97),
+        legend.justification = c(0, 1))
+
+size_plot <- ggplot(scat_train,
+                    aes(x = Diameter, y = Mass, color = Species,
+                        shape = Species)) +
+  geom_point(size = 2, alpha = 0.8) +
+  species_scales +
+  scale_x_continuous(breaks = seq(5, 30, by = 5),
+                     minor_breaks = seq(7.5, 27.5, by = 5)) +
+  scale_y_log10(breaks = c(0.5, 1, 2, 5, 10, 20, 50),
+                minor_breaks = NULL,
+                labels = c("0.5", "1", "2", "5", "10", "20", "50")) +
+  coord_cartesian(xlim = c(5, 30), ylim = c(0.5, 60), expand = FALSE) +
+  labs(x = "Diameter", y = "Mass (log scale)") +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.03, 0.97),
+        legend.justification = c(0, 1))
+```
+:::
+
+::: {.panel-tabset}
+#### Isotopes
+```{r isotope-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.2
+isotope_plot
+```
+
+#### Size
+```{r size-figure}
+#| echo: false
+#| fig-width: 5.6
+#| fig-height: 4.2
+size_plot
+```
+:::
+
+```{r scat-summary}
+#| include: false
+scat_medians <- scat_train |>
+  group_by(Species) |>
+  summarize(d15N = median(d15N), Diameter = median(Diameter))
+majority_test_error <- mean(scat_test$Species != "bobcat")
+stopifnot(names(which.max(table(scat_train$Species))) == "bobcat",
+          scat_medians$d15N[2] == max(scat_medians$d15N),
+          scat_medians$Diameter[3] == min(scat_medians$Diameter))
+```
+
+Coyote scats (triangles) tend to have the highest nitrogen ratio, a
+median `d15N` of `r fmt(scat_medians$d15N[2], 1)` against
+`r fmt(scat_medians$d15N[1], 1)` for bobcats; gray fox scats (squares)
+are the narrowest, a median diameter of
+`r fmt(scat_medians$Diameter[3], 1)` against
+`r fmt(scat_medians$Diameter[1], 1)` for bobcats. The three species
+overlap on every measurement, and bobcats, the most common, overlap with
+both of the others.
+
+### Softmax function
+
+For a response with $M$ classes the output layer has $M$ units, one per
+class, each a linear combination of the last hidden layer's activations:
+
+$$
+f_m(x) = \beta_{m0} + \sum_{k=1}^{K}\beta_{mk}A_k,
+\qquad
+p_m(x) = \Pr(Y = m \mid x) = \frac{e^{f_m(x)}}{\sum_{m'=1}^M
+e^{f_{m'}(x)}},
+\qquad m = 1, \ldots, M,
+$$
+
+where
+
+- $M$ is the number of classes, indexed $m$; the later classification
+lectures call it $K$, but in these lectures $K$ is the number of hidden
+units,
+- $A_1, \ldots, A_K$ are the activations of the last hidden layer, with
+$K$ its number of units ($K_H$ for $H$ hidden layers),
+- $\beta_{m0}$ and $\beta_{mk}$ are the intercept and weights of output
+unit $m$, and
+- $p_m(x)$ is the probability of class $m$ at $x$.
+
+The function taking $(f_1, \ldots, f_M)$ to $(p_1, \ldots, p_M)$ is the
+**softmax**: every $p_m(x)$ is positive and they add to 1. The model for
+the observations is
+$Y_i \mid x_i \stackrel{ind}{\sim}
+\text{Categorical}\left[p_1(x_i), \ldots, p_M(x_i)\right]$. Adding the
+same number $c$ to every $f_m$ multiplies the numerator and the
+denominator by $e^c$ and changes no probability, so only the differences
+$f_m - f_{m'}$ are determined by the data.
+
+### Two classes
+
+With $M = 2$, dividing the numerator and denominator by $e^{f_2(x)}$,
+
+$$
+p_2(x) = \frac{e^{f_2(x)}}{e^{f_1(x)} + e^{f_2(x)}}
+= \frac{1}{1 + e^{-\left[f_2(x) - f_1(x)\right]}},
+$$
+
+the logistic function of $f_2(x) - f_1(x)$. Since only the difference is
+determined, set $f_1(x) = 0$: then $p_2(x) = e^{f(x)}/\left(1 +
+e^{f(x)}\right)$ with $f = f_2$, the first lecture's output layer. The
+logistic output is the softmax with $M = 2$ and one output unit fixed at
+0, which is why the two-class networks had one output.
+
+### Multi-class log loss
+
+With $y_{im} = \mathrm{I}(y_i = m)$, 1 for observation $i$'s class and 0
+for the others (one-hot coding), the per-observation loss is minus the log
+of the probability of the observed class,
+
+$$
+L_i(\theta) = -\sum_{m=1}^M y_{im}\log p_m(x_i),
+\qquad
+L(\theta) = -\frac1n\sum_{i=1}^n\sum_{m=1}^M y_{im}\log p_m(x_i),
+$$
+
+the log loss of the classification lecture, with $M$ for its $C$ and
+$y_{im}$ for $\mathrm{I}(y_i = c)$. Writing
+$\log p_m = f_m - \log\sum_{m'}e^{f_{m'}}$ and using $\sum_my_{im} = 1$,
+
+$$
+L_i = -\sum_{m=1}^M y_{im}f_{im} + \log\sum_{m'=1}^M e^{f_{im'}},
+\qquad
+\frac{\partial L_i}{\partial f_{im}} = -y_{im} +
+\frac{e^{f_{im}}}{\sum_{m'}e^{f_{im'}}} = \hat p_{im} - y_{im},
+$$
+
+where
+
+- $f_{im} = f_m(x_i)$ is output unit $m$ for observation $i$, and
+- $\hat p_{im} = p_m(x_i)$ is its probability of class $m$ at the current
+weights.
+
+The output error is again the probability minus the response, now one per
+class: $\boldsymbol{\Delta}^{(H+1)} = \hat{\mathbf{P}} - \mathbf{Y}$, the
+$n \times M$ matrices of probabilities and one-hot responses. The rest of
+backpropagation is unchanged.
+
+### Fit
+
+`nnet()` fits a softmax output when the response is a factor with three or
+more levels. With `size = 3` hidden units and weight decay
+`decay = 0.1`, chosen in advance rather than tuned for these few scats,
+on the six measurements standardized with the training scats' means and
+standard deviations:
+
+```{r scat-fit}
+# Standardize with the training scats' means and standard deviations.
+measurements <- c("Length", "Diameter", "Mass", "d13C", "d15N", "CN")
+center_scat <- colMeans(scat_train[measurements])
+s_scat <- sapply(scat_train[measurements], sd)
+scat_train[measurements] <- scale(scat_train[measurements], center_scat,
+                                  s_scat)
+scat_test[measurements] <- scale(scat_test[measurements], center_scat,
+                                 s_scat)
+
+# Three hidden units; a three-level factor response gives a softmax output.
+set.seed(seed)
+scat_fit <- nnet(Species ~ ., data = scat_train, size = 3, decay = 0.1,
+                 maxit = 2000, trace = FALSE)
+scat_fit
+```
+
+```{r scat-check}
+#| include: false
+# Converged; K(p + 1) + M(K + 1) weights; probabilities add to 1; and the
+# probabilities are the softmax of the outputs computed by hand.
+K_scat <- scat_fit$n[2]
+M <- nlevels(scat$Species)
+n_scat_weights <- K_scat * (length(measurements) + 1) + M * (K_scat + 1)
+stopifnot(scat_fit$convergence == 0,
+          length(scat_fit$wts) == n_scat_weights,
+          identical(levels(scat$Species),
+                    c("bobcat", "coyote", "gray_fox")))
+P_test <- predict(scat_fit, scat_test)
+stopifnot(isTRUE(all.equal(unname(rowSums(P_test)),
+                           rep(1, nrow(scat_test)))))
+X_scat <- cbind(1, as.matrix(scat_test[measurements]))
+n_hidden_weights <- K_scat * (length(measurements) + 1)
+W_scat <- matrix(scat_fit$wts[seq_len(n_hidden_weights)], nrow = K_scat,
+                 byrow = TRUE)
+B_scat <- matrix(scat_fit$wts[-seq_len(n_hidden_weights)], nrow = M,
+                 byrow = TRUE)
+F_scat <- cbind(1, plogis(X_scat %*% t(W_scat))) %*% t(B_scat)
+P_hand <- exp(F_scat) / rowSums(exp(F_scat))
+stopifnot(isTRUE(all.equal(unname(P_hand), unname(P_test))))
+```
+
+The network is `r length(measurements)`-`r K_scat`-`r M`:
+$p = `r length(measurements)`$ inputs, $K = `r K_scat`$ hidden units, and
+$M = `r M`$ output units, so
+$K(p + 1) + M(K + 1) = `r n_scat_weights`$ weights. Each test scat gets
+`r M` probabilities that add to 1, here the first three:
+
+```{r scat-predict}
+# Probabilities of the three species for the first three test scats.
+round(head(predict(scat_fit, scat_test), 3), 3)
+```
+
+A scat is classified to the class with the largest probability. On the
+`r nrow(scat_test)` test scats:
+
+```{r scat-confusion}
+# Test confusion matrix and error rate.
+scat_class <- predict(scat_fit, scat_test, type = "class")
+table(Predicted = scat_class, Observed = scat_test$Species)
+mean(scat_class != scat_test$Species)
+```
+
+```{r scat-error}
+#| include: false
+scat_error <- mean(scat_class != scat_test$Species)
+scat_se <- sqrt(scat_error * (1 - scat_error) / nrow(scat_test))
+```
+
+The network misclassifies `r pct(scat_error)` of the test scats, against
+`r pct(majority_test_error)` for calling every scat a bobcat. With
+`r nrow(scat_test)` test scats the standard error of that rate is about
+`r fmt(100 * scat_se, 0)` percentage points.
+
+::: {.callout-note collapse="true"}
+### For example,
+The first test scat's three output units, computed from the fitted
+weights, are $\hat f_1 = `r fmt_math(F_scat[1, 1], 3)`$ (bobcat),
+$\hat f_2 = `r fmt_math(F_scat[1, 2], 3)`$ (coyote) and
+$\hat f_3 = `r fmt_math(F_scat[1, 3], 3)`$ (gray fox). The softmax gives
+
+$$
+\hat p_1 = \frac{e^{`r fmt_math(F_scat[1, 1], 3)`}}
+{e^{`r fmt_math(F_scat[1, 1], 3)`} + e^{`r fmt_math(F_scat[1, 2], 3)`} +
+e^{`r fmt_math(F_scat[1, 3], 3)`}} = `r fmt_math(P_hand[1, 1], 3)`,
+$$
+
+and in the same way $\hat p_2 = `r fmt_math(P_hand[1, 2], 3)`$ and
+$\hat p_3 = `r fmt_math(P_hand[1, 3], 3)`$, the first row `predict()`
+returned above.
+:::
+
+## Comparison
+
+The data are the cells again, now with all
+`r ncol(modeldata::cells) - 2` of the study's measurements as explanatory
+variables, the same training cells and test cells.
+
+### Classifiers
+
+Each measurement that is positive and spans more than a factor of 10
+among the training cells enters as its base-10 logarithm, the rest as
+recorded; every feature is then standardized with the training cells'
+means and standard deviations. The classifiers, each with any tuning
+parameter chosen by 10-fold cross-validation on the same ten folds:
+
+- **logistic regression** with every feature entering linearly (no tuning
+parameter);
+- **the lasso**, logistic regression with the penalty
+$\lambda\sum_j|\beta_j|$, `glmnet::cv.glmnet()` choosing $\lambda$ by
+log loss;
+- **a random forest**, `randomForest()` with its defaults (not tuned
+here);
+- **a support vector machine** with the radial kernel, `e1071::svm()`
+with its default `gamma`, `cost` chosen from 0.1, 1 and 10 by error rate;
+- **a single-layer network**, `nnet()` with $K$ from 2, 5 and 10 and
+weight decay $\lambda$ from 0.1, 1 and 10, by log loss;
+- **a two-layer network**, `train_network()` with $K_1 = `r K_1`$ and
+$K_2 = `r K_2`$, weight decay $\lambda$ from 0.1, 1 and 10, by log loss.
+
+The lasso's $\lambda$ and the networks' weight decay are on different
+scales and are not compared. To keep the computing time down, each network
+setting is fit from one start per fold, and the two-layer network takes
+500 steps per fit, a fixed budget that acts as early stopping. The chosen
+networks are refit to all the training cells as the best of three starts.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r comparison-setup}
+#| output: false
+# All the measurements, the study's split.
+measures <- setdiff(names(modeldata::cells), c("case", "class"))
+train_all <- filter(modeldata::cells, case == "Train")
+test_all <- filter(modeldata::cells, case == "Test")
+
+# Logs of the positive measurements that span more than a factor of 10
+# among the training cells; the test cells are positive there too.
+spans <- sapply(train_all[measures], function(v) {
+  min(v) > 0 && max(v) / min(v) > 10
+})
+logged <- measures[spans]
+stopifnot(all(sapply(test_all[logged], min) > 0))
+train_all[logged] <- log10(train_all[logged])
+test_all[logged] <- log10(test_all[logged])
+
+# Standardize with the training cells' means and standard deviations.
+center_all <- colMeans(train_all[measures])
+s_all <- sapply(train_all[measures], sd)
+train_all[measures] <- scale(train_all[measures], center_all, s_all)
+test_all[measures] <- scale(test_all[measures], center_all, s_all)
+train_all <- select(train_all, class, all_of(measures))
+test_all <- select(test_all, class, all_of(measures))
+X_all <- as.matrix(train_all[measures])
+X_all_test <- as.matrix(test_all[measures])
+
+# Ten folds of the training cells, the same for every classifier.
+set.seed(seed)
+folds <- sample(rep(1:10, length.out = nrow(train_all)))
+
+# Held-out probabilities of WS: fit_fold(data) is fit to the other nine
+# folds and prob(model, data) predicts the fold.
+cv_prob <- function(fit_fold, prob) {
+  p_hat <- numeric(nrow(train_all))
+  for (fold in 1:10) {
+    model <- fit_fold(train_all[folds != fold, ])
+    p_hat[folds == fold] <- prob(model, train_all[folds == fold, ])
+  }
+  p_hat
+}
+
+# glm() warns that some fitted probabilities are numerically 0 or 1 in a
+# fold whose cells 56 features nearly separate; the warning is counted and
+# muffled, and the held-out probabilities are checked below.
+n_glm_warnings <- 0
+quiet_glm <- function(data) {
+  withCallingHandlers(
+    glm(class ~ ., data = data, family = binomial),
+    warning = function(w) {
+      if (grepl("numerically 0 or 1", conditionMessage(w))) {
+        n_glm_warnings <<- n_glm_warnings + 1
+        invokeRestart("muffleWarning")
+      }
+    })
+}
+glm_prob <- function(model, data) {
+  predict(model, data, type = "response")
+}
+forest_prob <- function(model, data) {
+  predict(model, data, type = "prob")[, "WS"]
+}
+nnet_prob <- function(model, data) {
+  drop(predict(model, data))
+}
+deep_prob <- function(model, data) {
+  net_prob(model, cbind(1, as.matrix(data[measures])))
+}
+y_all <- as.numeric(train_all$class == "WS")
+y_all_test <- as.numeric(test_all$class == "WS")
+error_rate <- function(p_hat, y) {
+  mean((p_hat > 0.5) != y)
+}
+
+# Logistic regression.
+time_logistic <- system.time({
+  cv_logistic <- cv_prob(quiet_glm, glm_prob)
+})[["elapsed"]]
+stopifnot(n_glm_warnings >= 1, all(cv_logistic > 0 & cv_logistic < 1))
+
+# The lasso: cv.glmnet() with the same folds keeps each held-out linear
+# predictor (fit.preval, on the log-odds scale) for every lambda.
+time_lasso <- system.time({
+  lasso_cv <- glmnet::cv.glmnet(X_all, train_all$class,
+                                family = "binomial", foldid = folds,
+                                keep = TRUE)
+})[["elapsed"]]
+lasso_column <- which(lasso_cv$lambda == lasso_cv$lambda.min)
+stopifnot(any(lasso_cv$fit.preval[, lasso_column] < 0))
+cv_lasso <- plogis(lasso_cv$fit.preval[, lasso_column])
+
+# A random forest with its defaults.
+time_forest <- system.time({
+  cv_forest <- cv_prob(function(data) {
+    set.seed(seed)
+    randomForest::randomForest(class ~ ., data = data)
+  }, forest_prob)
+})[["elapsed"]]
+
+# A radial-kernel support vector machine: classes only, cost by error rate.
+costs <- c(0.1, 1, 10)
+time_svm <- system.time({
+  cv_svm_error <- sapply(costs, function(cost) {
+    p_class <- cv_prob(function(data) {
+      e1071::svm(class ~ ., data = data, kernel = "radial", cost = cost)
+    }, function(model, data) {
+      as.numeric(predict(model, data) == "WS")
+    })
+    error_rate(p_class, y_all)
+  })
+})[["elapsed"]]
+svm_cost <- costs[which.min(cv_svm_error)]
+
+# Single-layer networks: K by weight decay, one start per fold.
+time_single <- system.time({
+  single_grid <- expand_grid(K = c(2, 5, 10), lambda = c(0.1, 1, 10)) |>
+    mutate(p_hat = map2(K, lambda, function(K, lambda) {
+      cv_prob(function(data) {
+        set.seed(seed)
+        nnet(class ~ ., data = data, size = K, decay = lambda,
+             maxit = 500, trace = FALSE)
+      }, nnet_prob)
+    }))
+})[["elapsed"]]
+
+# Two-layer networks: weight decay, one start of 500 steps per fold.
+time_deep <- system.time({
+  deep_grid <- tibble(lambda = c(0.1, 1, 10)) |>
+    mutate(p_hat = map(lambda, function(lambda) {
+      cv_prob(function(data) {
+        set.seed(seed)
+        weights <- start_weights(c(length(measures), K_1, K_2, 1))
+        train_network(weights, cbind(1, as.matrix(data[measures])),
+                      as.numeric(data$class == "WS"), lambda = lambda,
+                      steps = 500)
+      }, deep_prob)
+    }))
+})[["elapsed"]]
+
+# Each grid's chosen setting: the smallest cross-validation log loss.
+add_estimates <- function(grid) {
+  mutate(grid,
+         error = map_dbl(p_hat, error_rate, y = y_all),
+         loss = map_dbl(p_hat, prob_log_loss, y = y_all))
+}
+single_grid <- add_estimates(single_grid)
+deep_grid <- add_estimates(deep_grid)
+single_best <- slice_min(single_grid, loss, n = 1)
+deep_best <- slice_min(deep_grid, loss, n = 1)
+stopifnot(nrow(single_best) == 1, nrow(deep_best) == 1)
+
+# The chosen single-layer network refit to all the training cells, best of
+# three starts.
+fit_best_all <- function(K, lambda, starts = 3) {
+  set.seed(seed)
+  fits <- lapply(seq_len(starts), function(s) {
+    nnet(class ~ ., data = train_all, size = K, decay = lambda,
+         maxit = 500, trace = FALSE)
+  })
+  values <- sapply(fits, function(one) {
+    one$value
+  })
+  fits[[which.min(values)]]
+}
+```
+:::
+
+The fits to all the training cells at the chosen settings:
+
+```{r comparison-fits}
+set.seed(seed)
+logistic_all <- glm(class ~ ., data = train_all, family = binomial)
+forest_all <- randomForest::randomForest(class ~ ., data = train_all)
+svm_all <- e1071::svm(class ~ ., data = train_all, cost = svm_cost)
+single_all <- fit_best_all(single_best$K, single_best$lambda)
+deep_all <- fit_network(c(length(measures), K_1, K_2, 1), cbind(1, X_all),
+                        y_all, lambda = deep_best$lambda, starts = 3,
+                        steps = 500)
+c(cost = svm_cost, K = single_best$K, decay_single = single_best$lambda,
+  decay_two = deep_best$lambda)
+```
+
+```{r comparison-notes}
+#| include: false
+n_aliased <- sum(is.na(coef(logistic_all)))
+stopifnot(n_aliased >= 1)
+
+# Small counts and ranks as words, for prose.
+number_words <- c("one", "two", "three", "four", "five", "six", "seven",
+                  "eight", "nine", "ten")
+ordinal_words <- c("first", "second", "third", "fourth", "fifth", "sixth")
+```
+
+Of the `r length(measures)` measurements, `r length(logged)` are logged.
+Some logged measurements are exact sums of others (the log of a total
+intensity is the log of the average intensity plus the log of the area),
+so `glm()` gives no estimate for `r n_aliased` features; that does not
+change its probabilities. The tuned single-layer network has $K =
+`r single_best$K`$, the smallest value tried. The lasso's fit is the
+`cv.glmnet()` object above, at `s = "lambda.min"`.
+
+### Measures
+
+Each classifier is evaluated twice, as in the support vector classifier
+lecture: by 10-fold cross-validation on the training cells and by the
+`r big(nrow(test_all))` test cells, with the error rate and the log loss
+in each. The support vector machine gives a class and no probability, so
+it has no log loss. The cross-validation estimates of the tuned
+classifiers are those of the chosen setting, from the same folds that
+chose it, and so favorable to them. In `r number_words[n_glm_warnings]`
+of the ten cross-validation fits of logistic regression, `glm()` warns that some
+fitted probabilities are numerically 0 or 1, because that fold's training
+cells are nearly separated by the features; the warning is muffled in the
+code, and every held-out probability stays strictly between 0 and 1, from
+$`r sci_math(min(cv_logistic))`$ to $1 - `r sci_math(1 - max(cv_logistic))`$,
+so the log loss is finite. The time is the elapsed seconds of the
+cross-validation, over every setting tried, on the computer that rendered
+this page.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r comparison-table}
+#| output: false
+# Test probabilities of WS from each fit.
+test_logistic <- glm_prob(logistic_all, test_all)
+test_lasso <- drop(predict(lasso_cv, X_all_test, s = "lambda.min",
+                           type = "response"))
+test_forest <- forest_prob(forest_all, test_all)
+test_svm <- as.numeric(predict(svm_all, test_all) == "WS")
+test_single <- nnet_prob(single_all, test_all)
+test_deep <- deep_prob(deep_all, test_all)
+n_lasso <- sum(coef(lasso_cv, s = "lambda.min")[-1] != 0)
+
+comparison <- tibble(
+  classifier = c("Logistic regression", "Lasso", "Random forest",
+                 "Support vector machine",
+                 paste0("Single-layer network, K = ", single_best$K),
+                 paste0("Two-layer network, K1 = ", K_1, ", K2 = ",
+                        K_2)),
+  cv_error = c(error_rate(cv_logistic, y_all),
+               error_rate(cv_lasso, y_all),
+               error_rate(cv_forest, y_all), min(cv_svm_error),
+               single_best$error, deep_best$error),
+  cv_loss = c(prob_log_loss(cv_logistic, y_all),
+              prob_log_loss(cv_lasso, y_all),
+              prob_log_loss(cv_forest, y_all), NA,
+              single_best$loss, deep_best$loss),
+  test_error = c(error_rate(test_logistic, y_all_test),
+                 error_rate(test_lasso, y_all_test),
+                 error_rate(test_forest, y_all_test),
+                 error_rate(test_svm, y_all_test),
+                 error_rate(test_single, y_all_test),
+                 error_rate(test_deep, y_all_test)),
+  test_loss = c(prob_log_loss(test_logistic, y_all_test),
+                prob_log_loss(test_lasso, y_all_test),
+                prob_log_loss(test_forest, y_all_test), NA,
+                prob_log_loss(test_single, y_all_test),
+                prob_log_loss(test_deep, y_all_test)),
+  time = c(time_logistic, time_lasso, time_forest, time_svm, time_single,
+           time_deep)
+)
+with_loss <- comparison[-4, ]
+stopifnot(all(is.finite(with_loss$cv_loss)),
+          all(is.finite(with_loss$test_loss)))
+
+# Short names of the classifiers, for prose.
+short_names <- c("logistic regression", "lasso", "random forest",
+                 "support vector machine", "single-layer network",
+                 "two-layer network")
+best_cv_error <- short_names[which.min(comparison$cv_error)]
+best_test_error <- short_names[which.min(comparison$test_error)]
+best_loss <- short_names[-4][which.min(with_loss$test_loss)]
+stopifnot(best_loss == short_names[-4][which.min(with_loss$cv_loss)],
+          best_cv_error != best_test_error)
+rank_cv_of_best_test <- rank(comparison$cv_error)[
+  which.min(comparison$test_error)]
+all_ps_test_error <- mean(test_all$class != "PS")
+test_error_range <- range(comparison$test_error)
+test_loss_range <- range(with_loss$test_loss)
+
+# Paired comparisons on the test cells: each classifier's misclassified
+# cells against the one with the smallest test error rate, and each
+# classifier's per-cell log loss against the one with the smallest test
+# log loss; the mean difference over its standard error.
+test_classes <- list(test_logistic, test_lasso, test_forest, test_svm,
+                     test_single, test_deep)
+wrong <- map(test_classes, function(p) {
+  as.numeric((p > 0.5) != y_all_test)
+})
+paired_z <- function(a, b) {
+  d <- a - b
+  mean(d) / (sd(d) / sqrt(length(d)))
+}
+error_z <- map_dbl(wrong, paired_z,
+                   b = wrong[[which.min(comparison$test_error)]])
+cell_loss <- map(test_classes[-4], function(p) {
+  -log(ifelse(y_all_test == 1, p, 1 - p))
+})
+loss_z <- map_dbl(cell_loss, paired_z,
+                  b = cell_loss[[which.min(with_loss$test_loss)]])
+loss_z_table <- tibble(name = short_names[-4], z = loss_z) |>
+  filter(is.finite(z)) |>
+  arrange(desc(z))
+far <- loss_z_table$name[loss_z_table$z > 2]
+stopifnot(all(error_z[is.finite(error_z)] < 2), length(far) >= 1,
+          max(time_lasso, time_forest) < min(time_single, time_deep))
+loss_z_text <- paste0(loss_z_table$name, " ",
+                      formatC(loss_z_table$z, format = "f", digits = 1))
+loss_z_text <- paste0(paste(head(loss_z_text, -1), collapse = ", "),
+                      " and ", tail(loss_z_text, 1))
+
+# One table: the cross-validation columns, then the test columns, then the
+# time. The support vector machine has no log loss, shown as a dash.
+options(knitr.kable.NA = "&mdash;")
+comparison_kable <- comparison |>
+  transmute(classifier,
+            cv_error = 100 * cv_error,
+            cv_loss,
+            test_error = 100 * test_error,
+            test_loss,
+            time) |>
+  knitr::kable(digits = c(0, 1, 3, 1, 3, 1),
+               col.names = c("Classifier", "CV error rate (%)",
+                             "CV log loss", "Test error rate (%)",
+                             "Test log loss", "Time (s)"),
+               align = "lrrrrr")
+```
+:::
+
+### Results
+
+```{r comparison-results}
+#| echo: false
+comparison_kable
+```
+
+The test error rates run from `r pct(test_error_range[1])` to
+`r pct(test_error_range[2])`, against `r pct(all_ps_test_error)` for
+classifying every cell `PS`. The `r best_test_error` with all the
+measurements has the smallest, but paired on the same test cells, every
+other classifier's test error rate is within two standard errors of it,
+and cross-validation ranks the classifiers differently: the
+`r best_cv_error` has the smallest cross-validation error rate, and the
+`r best_test_error` is `r ordinal_words[rank_cv_of_best_test]` of six.
+Differences in error rate of this size are more than these
+`r big(nrow(test_all))` test cells and ten folds can resolve.
+
+The log loss separates more. The `r best_loss` has the smallest log loss
+both in cross-validation and on the test cells, where the test log losses
+run from `r fmt(test_loss_range[1], 3)` to `r fmt(test_loss_range[2], 3)`.
+Paired on the test cells, the other classifiers' test
+log losses are larger than the `r best_loss`'s by these numbers of
+standard errors: `r loss_z_text`. Only the `r paste(far, collapse = " and ")`
+`r if (length(far) == 1) "is" else "are"` more than two standard errors
+worse.
+
+On this one dataset, with these lightly tuned networks, neither network is
+clearly better than the methods the course already had. The lasso keeps
+`r n_lasso` of the `r length(measures)` features and gives a model that
+can be read; the random forest needs no standardization and was not tuned
+here; each took less time than either network's cross-validation, which
+fit `r nrow(single_grid) * 10` single-layer and `r nrow(deep_grid) * 10`
+two-layer networks. A comparison like this shows how these classifiers do
+on these cells; it does not show how they rank on tabular data in general,
+and more tuning or a different architecture could change the networks'
+rows. It agrees with common experience that on a few dozen measurements in
+columns, with no order or neighborhood among them, trees and penalized
+regression are hard to beat, and that networks pay off when the features
+are hard to engineer and there are many observations to learn them from,
+as in images, sound and text, the next lecture's subject.
+
+## Conclusion
+
+A multilayer neural network stacks hidden layers: each layer's units apply
+the activation function to linear combinations of the previous layer's
+activations, and the output layer combines the last hidden layer's. With
+two hidden layers of $K_1$ and $K_2$ units on $p$ inputs it has
+$K_1(p + 1) + K_2(K_1 + 1) + K_2 + 1$ weights, the middle term a product
+because every unit of one layer feeds every unit of the next. In matrices
+the forward pass is $\mathbf{Z}^{(l)} = \mathbf{A}^{(l-1)}
+\mathbf{W}^{(l)\top}$ and $\mathbf{A}^{(l)} = \left[\mathbf{1},
+g\left(\mathbf{Z}^{(l)}\right)\right]$, layer by layer.
+
+Backpropagation computes the gradient for any number of layers: the
+output error is the probability minus the response, each hidden layer's
+errors are the next layer's errors passed back through its weights and
+multiplied by the slopes $g'$, and each layer's gradient is its errors
+times the activations that feed it. A numerical gradient checks it, and
+gradient descent with an adaptive learning rate, weight decay and several
+random starts fits it.
+
+Deeper layers build features of features. On a few inputs, a wider single
+layer with about the same number of weights can do as well as a deeper
+network. Because each layer multiplies the error by the slopes of its
+units, and a sigmoid's slope is at most $\tfrac14$, the gradient of the
+first layers of a deep sigmoid network can vanish; the ReLU, with slope 1
+on active units, reduces that.
+
+For $M$ classes, the output layer has one unit per class and the softmax
+turns their outputs into probabilities; with $M = 2$ it is the logistic
+output. The multi-class log loss has output errors $\hat p_{im} -
+y_{im}$, so backpropagation is unchanged. A network is one flexible
+classifier among several, compared with logistic regression, the lasso,
+random forests and support vector machines by cross-validation and test
+error rate and log loss, with paired standard errors to say which
+differences the data can resolve; on tabular data it need not do better
+than them.
+
+The next lecture, an overview of deep learning that is not examined on the
+final, describes the networks behind images and sequences at a high level:
+convolutional networks, which share weights across the positions of an
+image, and recurrent networks for sequences such as text.

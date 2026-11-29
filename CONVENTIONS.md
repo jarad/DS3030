@@ -485,7 +485,24 @@ convention.
   (`MASS::cats`, `Sex` `F`/`M` with `M` coded $y = 1$, `Hwt` in g, `Bwt`
   in kg), with "training cats" and "test cats" (96 and 48, a simple random
   split drawn after the seed 20261114 in the `packages` chunk); the test
-  confusion matrix takes `M` as the positive class.
+  confusion matrix takes `M` as the positive class. The **support vector
+  form** (its own subsection under Support vectors) writes
+  $\hat w = \sum_{i \in \mathcal{S}}\hat\alpha_i\tilde x_i$ and
+  $\hat f(x) = \left(\hat w_0 + \sum_{i \in \mathcal{S}}\hat\alpha_i
+  \langle\tilde x, \tilde x_i\rangle\right)/\|\hat w\|$, with
+  $\mathcal{S}$ the set of support vectors, $\hat\alpha_i$ the weight of
+  support vector $i$ signed like $y_i$ (`coefs` with `M` positive, the
+  same symbol and sign as in the support vector machines chapter),
+  $\tilde x_i$ support vector $i$'s standardized features (a row of `SV`),
+  $\tilde x$ a point standardized with the training means and standard
+  deviations, and $\langle\tilde x, \tilde x_i\rangle =
+  \sum_j\tilde x_j\tilde x_{ij}$ the inner product; the term in parentheses
+  is `svm()`'s decision value. The bound $|\hat\alpha_i| \le
+  \texttt{cost}$ appears only in the first `Beyond this course` callout
+  (after the Test error section), with the dual multipliers $a_i$,
+  $\hat\alpha_i = y_i\hat a_i$; it is not stated in the body or the
+  Conclusion. The maximal margin chapter's callout writes the unsigned
+  multipliers as $\alpha_i$ (not assessed).
 - **In the support vector machines chapter
   (`09-svm/30-support-vector-machines.qmd`)**, $f(x)$ is on the rescaled
   scale of the penalty form, $f(x) = w_0 + w^\top x$, the scale of
@@ -524,9 +541,24 @@ convention.
   boosting chapter) and to the group difference $\gamma$ of
   `04-classification/30-flexible-logistic-regression.qmd`. The polynomial
   kernel's degree is $d$ (`degree`), ISLR2's form
-  $\left(1 + \langle x, x'\rangle\right)^d$ (`e1071`'s polynomial kernel
-  matches it with `gamma = 1, coef0 = 1`; the chapter fits no polynomial
-  kernel). The
+  $\left(1 + \langle x, x'\rangle\right)^d$ (`e1071`'s polynomial kernel,
+  $(\texttt{gamma}\langle x, x'\rangle + \texttt{coef0})^{\texttt{degree}}$
+  on the standardized features, matches it with `gamma = 1, coef0 = 1`;
+  the chapter fits one polynomial kernel only in a collapsed check, against
+  the linear fit to $h$ with `scale = FALSE`). The Enlarged features
+  subsection's scaled degree-2 features are
+  $h(x_i) = (\sqrt2 x_{i1}, \sqrt2 x_{i2}, x_{i1}^2, x_{i2}^2,
+  \sqrt2 x_{i1}x_{i2})^\top$, without a constant, so that
+  $\langle h(x_i), h(x_{i'})\rangle = (1 + \langle x_i, x_{i'}\rangle)^2 - 1$;
+  `svm()`'s default standardization undoes the $\sqrt2$ factors, so $h$
+  fit with `scale = TRUE` is the Degree 2 tab's fit; $h$ fit with
+  `scale = FALSE` is a different fit, and the chapter says so. The weights
+  of a fit add to 0 (the dual's constraint $\sum_i y_ia_i = 0$, stated in
+  the callout), so the constant in $(1 + \langle x, x'\rangle)^2$ adds
+  nothing to $\hat f$. Figures of a fit over the training
+  homes circle its support vectors (`shape = 1`, from `fit$index`), as the
+  support vector classifier chapter's figures do; figures over the test
+  homes do not. The
   **support vector machine** is the support vector classifier with a
   kernel. Loss words: the **hinge loss**
   $\max\left[0, 1 - y_if(x_i)\right]$ and the **logistic loss**
@@ -544,6 +576,192 @@ convention.
   class. The three-class variable is `three` (`Elk Grove`, `Other`,
   `Sacramento`). Figures in degrees use `coord_fixed(ratio = s_longitude /
   s_latitude)`, as the cats figures do.
+- **In the single-layer neural networks chapter
+  (`10-deep-learning/10-single-layer-neural-networks.qmd`)**, a network with
+  $K$ **hidden units**, indexed $k$, is $f(x) = \beta_0 + \sum_k\beta_kA_k$
+  with $A_k = h_k(x) = g\left(w_{k0} + \sum_j w_{kj}x_j\right)$: $w_{k0}$
+  and $w_{kj}$ are hidden unit $k$'s intercept and weights, $\beta_0$ and
+  $\beta_k$ the output's intercept and weights, $A_k$ the **activation** of
+  unit $k$, and $g$ the **activation function**. $g$ is not the link of the
+  generalized linear models chapter (the chapter says so) nor the PLS
+  estimate $g_j$, which carries a subscript. $K$ is the textbook's symbol,
+  and the chapter says it is neither the number of classes, which two
+  classes do not need, nor the number of neighbors in KNN. All the $w_{kj}$
+  and $\beta_k$ together are the network's **weights**, and the fitted ones
+  are estimates; an intercept is an **intercept**, never a "bias" (the word
+  behind the `b` in `nnet()`'s printout, named once). The features that
+  enter a network are its **inputs**. $z$ is the linear combination
+  $w_{k0} + \sum_jw_{kj}x_j$ a hidden unit computes, and the ReLU is written
+  $(z)_+ = \max(0, z)$, the lasso chapter's notation. $p$ is the number of
+  inputs and $p(x)$, always with its argument, the probability of the class
+  coded 1; the chapter says so where $p(x)$ appears. A single subscript $j$
+  on a generic point $x$ names its $j$th coordinate, as in the support
+  vector chapters, and an observation's coordinates are $x_{ij}$. The
+  parameter count is $K(p + 2) + 1$. The observation is a **cell**
+  (`modeldata::cells`, `class` `PS`/`WS` with `WS`, the second level, coded
+  $y = 1$), with "training cells" and "test cells" from the study's own
+  split, the column `case`. The two explanatory variables are named
+  `volume` (`eq_ellipse_prolate_vol_ch_1`) and `intensity`
+  (`total_inten_ch_2`); the features $x_1$ and $x_2$ are their base-10
+  logarithms standardized with the training cells' means and standard
+  deviations (`sd()`, divisor $n - 1$), and the test cells are standardized
+  with the same values. Figures are drawn in the base-10 logs, labeled in
+  the original units, with `coord_fixed(ratio = s_volume / s_intensity)`
+  (the standard deviations of the logs), so that one standard deviation of
+  each has the same length. The seed is 20261120, set in the `cells` chunk,
+  with `set.seed(seed)` before every fit from random weights; a fit in a
+  sweep over $K$ is the best of five starts by the minimized $-\ell$.
+- **In the fitting neural networks chapter
+  (`10-deep-learning/20-fitting-neural-networks.qmd`)**, $\theta$ is the
+  vector of all of a network's weights (unrelated to the bootstrap
+  estimand $\theta$, the PCR coefficients $\theta_m$, the naive Bayes
+  parameter $\theta_{kj}$, and the support vector chapters' angle $\theta$;
+  the chapter does not say so, and the passages are far apart), and
+  $\theta_m$ is one weight, so $m$ indexes weights here. $L_i(\theta)$ is
+  the **per-observation loss** (minus the log of the probability of the
+  observed class for two classes, the squared residual for a quantitative
+  response), and $L(\theta) = \frac1n\sum_iL_i(\theta)$ its mean, the
+  training **log loss** for two classes; the negative log-likelihood is
+  $-\ell(\theta) = nL(\theta)$, `nnet()`'s `value`. $L$ is unrelated to the
+  number of leaves $L$ of the trees chapters. The **learning rate** is
+  $\eta$, not the textbook's $\rho$, which is the bagging chapter's
+  correlation; $\eta$ is unrelated to the linear predictor $\eta_i$ of the
+  generalized linear models chapter. The chapter names the textbook's
+  $\rho$ and the $\eta_i$ collision, not the bagging reason. $\theta^{(t)}$ is the
+  weights after $t$ steps, $\theta^{(0)}$ the starting weights, and
+  $\nabla L(\theta)$ the gradient. The forward pass for observation $i$ is
+  $z_{ik}$, $A_{ik} = g(z_{ik})$, $f_i = f(x_i)$ and $\hat p_i = p(x_i)$;
+  in matrices $\mathbf{W}$ is the $K \times (p + 1)$ matrix of hidden
+  weights, one row $(w_{k0}, \ldots, w_{kp})$ per unit, $\mathbf{X}$ the
+  model matrix with a column of ones, and $\mathbf{A}$ the
+  $n \times (K + 1)$ matrix of activations with a column of ones. The
+  **output error** is $e_i = \hat p_i - y_i$ ($e$ the $n$-vector) and the
+  **hidden error** $\delta_{ik} = e_i\beta_kg'(z_{ik})$, with
+  $\boldsymbol{\Delta}$ the $n \times K$ matrix of them; $\delta_{ik}$ is
+  unrelated to the boosting depth $\delta$, which carries no subscript (the
+  chapter says so), and to the discriminant functions $\delta_k(x)$. A
+  **mini-batch** is $\mathcal{B}$, the **batch size** $|\mathcal{B}|$, and
+  an **epoch** one pass through the $n$ training observations; **batch**,
+  **mini-batch** and **stochastic** gradient descent have $|\mathcal{B}| =
+  n$, between, and 1. A **saturated** unit has an activation flat at 0 or
+  1 over the data. **Weight decay** minimizes $-\ell(\theta) +
+  \lambda\sum_m\theta_m^2 = nL(\theta) + \lambda\sum_m\theta_m^2$, on the
+  sum scale so that $\lambda$ is `nnet()`'s `decay`, with the intercepts
+  $w_{k0}$ and $\beta_0$ penalized, unlike the ridge chapter (the chapter
+  says so). **Early stopping** uses validation data. Cross-validation uses
+  ten folds $\mathcal{F}_\ell$ of size $n_\ell$ and
+  $\text{CV}_{(10)}(K, \lambda) = \sum_\ell(n_\ell/n)\text{Err}_\ell$,
+  size-weighted as in the resampling chapters, with the fold log loss in
+  place of $\text{Err}_\ell$ for the log loss estimate; $K$ and $\lambda$
+  are chosen by the cross-validation log loss. The chapter thus writes
+  $\ell$ both for the fold index (Tuning section) and in $-\ell$, the
+  negative log-likelihood; the passages are sections apart. In code, `W`
+  is $K \times (p + 1)$, `beta` has length $K + 1$, `X` has a column of
+  ones, and `y` is coded 0/1. Observation words, split, features and seed
+  (20261120, in the `packages` chunk) are the single-layer chapter's. The
+  comparison table puts the cross-validation columns (error rate, log
+  loss) before the test columns.
+- **In the multilayer neural networks chapter
+  (`10-deep-learning/30-multilayer-neural-networks.qmd`)**, a network with
+  two hidden layers has $K_1$ and $K_2$ units, the first layer's indexed
+  $k$ and the second's $q$ (not ISLR2's $\ell$, which indexes the folds of
+  cross-validation; the chapter says so; unrelated to the support vector
+  machines chapter's count $q$ of polynomial features), with weights
+  $w^{(1)}_{k0}, w^{(1)}_{kj}$ and $w^{(2)}_{q0}, w^{(2)}_{qk}$,
+  activations $A^{(1)}_k$ and $A^{(2)}_q$, and output weights $\beta_0,
+  \beta_q$; a superscript in parentheses names the layer, not a power. $H$
+  is the number of hidden layers, because $L$ is the loss, and the output is
+  layer $H + 1$. In matrices, $\mathbf{A}^{(0)} = \mathbf{X}$,
+  $\mathbf{Z}^{(l)} = \mathbf{A}^{(l-1)}\mathbf{W}^{(l)\top}$ ($n \times
+  K_l$, unrelated to the PCR chapter's score matrix $\mathbf{Z}_M$, which
+  carries a subscript), $\mathbf{A}^{(l)} = [\mathbf{1},
+  g(\mathbf{Z}^{(l)})]$, and $\mathbf{W}^{(l)}$ is $K_l \times (K_{l-1} +
+  1)$ with $K_0 = p$. The error of unit $k$ of layer $l$ is
+  $\delta^{(l)}_{ik} = \partial L_i/\partial z^{(l)}_{ik}$, collected in
+  $\boldsymbol{\Delta}^{(l)}$; $\mathbf{W}^{(l+1)}_{-0}$ is
+  $\mathbf{W}^{(l+1)}$ without its intercept column, and $\odot$ the
+  entrywise product. The adaptive learning rate is a version of the **bold
+  driver** rule: $\eta$ grows by 10% after a step that lowers the criterion
+  and halves after one that would not, which is then not taken. Deeper
+  layers build **features of features**; **vanishing gradients** names the
+  shrinking of the gradient toward the first layers. For more than two
+  classes, $M$ is the number of classes, indexed $m$, because $K$ is the
+  number of hidden units (the chapter says so; $M$ is also the support
+  vector margin, the ridge chapters' repeated samples and the dimension
+  reduction chapters' components, and $m$ the random forest's variables
+  per split and the fitting chapter's weight index; the passages are far
+  apart). The **softmax** output is $f_m(x) = \beta_{m0} +
+  \sum_k\beta_{mk}A_k$ and $p_m(x) = e^{f_m(x)}/\sum_{m'}e^{f_{m'}(x)}$,
+  with $Y_i \mid x_i \stackrel{ind}{\sim} \text{Categorical}[p_1(x_i),
+  \ldots, p_M(x_i)]$, one-hot $y_{im} = \mathrm{I}(y_i = m)$, $f_{im} =
+  f_m(x_i)$, $\hat p_{im} = p_m(x_i)$, and $\hat{\mathbf{P}}$ and
+  $\mathbf{Y}$ the $n \times M$ matrices of probabilities and one-hot
+  responses; the multi-class log loss uses $M$ for the classification
+  lecture's $C$. The second dataset's observation is a **scat**
+  (`modeldata::scat`, `Species` `bobcat`/`coyote`/`gray_fox`, six
+  measurements, complete cases), with "training scats" (a random two
+  thirds, drawn after `set.seed(seed)`) and "test scats". The comparison
+  uses all the cells' measurements, a measurement entering as its base-10
+  logarithm when it is positive and spans more than a factor of 10 among the
+  training cells, then standardized; every classifier uses the same ten
+  folds, and the table puts the cross-validation columns before the test
+  columns, then the time, with a dash for the support vector machine's log
+  loss. The seed is 20261120, in the `packages` chunk.
+- **In the deep learning chapter (`10-deep-learning/40-deep-learning.qmd`,
+  not examined)**, an image is a matrix of pixels $x_{rc}$, row $r$ and
+  column $c$, with $R$ rows and $C$ columns (unrelated to the regions
+  $R_\ell$, to $R^2$, to the support vector classifier's budget $C$ and to
+  the early chapters' class count $C$; the chapter does not say so). A
+  **filter** is $\mathbf{F}$, a $3 \times 3$ matrix of weights $F_{ab}$,
+  with intercept $F_0$; $z_{rc}$ is its output at position $(r, c)$,
+  $A_{rc} = g(F_0 + z_{rc})$ a **convolutional layer**'s activation, and
+  $P_{rc}$ a max-pooled value. **Convolution** means the sum as written,
+  with the filter unflipped (signal processing's cross-correlation; the
+  chapter says so). In the parameter count $K$ is the number of hidden
+  units or filters. The recurrent update is $A_t = g(w_0 + \mathbf{W}x_t +
+  \mathbf{U}A_{t-1})$, $t = 1, \ldots, T$, with $A_0 = 0$, $x_t$ the element
+  at step $t$, $w_0$ the vector of $K$ intercepts (not the support vector
+  chapters' $w_0$) and $\mathbf{W}$ without the intercepts, unlike the
+  fitting chapter's (the chapter says so). Words: **filter**,
+  **convolutional layer**, **weight sharing**, **pooling** (**max
+  pooling**), **convolutional neural network**, **recurrent neural
+  network**, **attention**, **representation**, **representation
+  learning**, **transfer learning**, **fine-tuning**, **data
+  augmentation**. The datasets are the cells, `datasets::volcano`
+  (transposed, an image of elevations) and `datasets::ChickWeight`; the seed
+  is 20261120, in the `packages` chunk.
+- **In the large language models chapter
+  (`14-language-models/10-large-language-models.qmd`, not examined)**, the
+  observations are **words**, each in its place in a novel
+  (`janeaustenr::austen_books()`): four **training novels**, one
+  **validation novel** (*Northanger Abbey*, used to choose tuning
+  parameters and to study the fitted models) and one **test novel**
+  (*Persuasion*, used once, in the test results table). Words:
+  **vocabulary** (the most frequent training words plus `UNK`), **context**
+  (the words before), **token**, **subword**, **bigram**, **unigram**,
+  **perplexity**, **embedding**, **attention**, **transformer**,
+  **pretraining**, **instruction tuning**, **hallucination**,
+  **contamination**, **calibrated**. $Y_t$ is the word at position $t$ and
+  $y_t$ its value; $M$ is the vocabulary size, the number of classes,
+  indexed $m$, as in the multilayer chapter, with softmax scores $f_m$ and
+  probabilities $p_m$. The log loss is over the $T$ scored words, and
+  **perplexity** is $\exp(\text{log loss})$ with the natural log. In the
+  bigram model $r$ is the previous word and $m$ the next, $n_{rm}$ the
+  count of $m$ after $r$, $n_r = \sum_mn_{rm}$, and $\hat p(m \mid r) =
+  n_{rm}/n_r$ ($r$ is unrelated to the residuals $r_i$ and $r$ of the
+  boosting and lasso chapters). The unigram is $\hat\pi_m = (n_m + 1)/(N +
+  M)$, with $n_m$ the count of word $m$ and $N$ the number of training
+  words, playing the part of the class proportions $\hat\pi_k$. The shrunk
+  estimate is $\hat p_\alpha(m \mid r) = (n_{rm} + \alpha\hat\pi_m)/(n_r +
+  \alpha)$, with $\alpha \ge 0$ a tuning parameter unrelated to the trees
+  chapters' cost-complexity $\alpha$ and the support vector weights
+  $\alpha_i$ (the chapter says so). An embedding's length is the number of
+  hidden units $K$. Attention is $A_t = \sum_{s \le t}\omega_{ts}x_s$, with
+  $x_s$ the embedding of the word at position $s$ and $\omega_{ts}$ the
+  **attention weights**, a softmax of the inner products $x_t^\top x_s$;
+  $A_t$ is called an activation, as in the deep learning chapter, where
+  the same symbol is the recurrent network's activations. The seed is
+  20261120, in the `packages` chunk.
 - **The $p$ collision (feature count vs. fitted probability) is open —
   no decision yet.** `$p$` is used throughout for the number of features in a
   model, and Classification chapters also use $p(X)$ for the fitted
@@ -554,6 +772,12 @@ convention.
 
 ## Naming
 
+- **A chapter folder's `NN-` prefix is the ISLR2 chapter number it
+  covers.** `10-deep-learning/` holds the ISLR2 Chapter 10 material, the
+  neural network and deep learning lectures. ISLR2 has thirteen chapters,
+  so `14-` is the prefix for material beyond them: `14-language-models/`
+  holds the large language models lecture, which has no ISLR2 chapter, and
+  sorts after every ISLR2 folder.
 - **Collapsed callouts use exactly one of three fixed headings** — never a
   variant or a bespoke alternative:
   - `### For example,` — a short illustrative aside inside a theory

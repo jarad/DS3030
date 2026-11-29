@@ -56,6 +56,15 @@ book:
       - 09-svm/10-maximal-margin-classifier.qmd
       - 09-svm/20-support-vector-classifier.qmd
       - 09-svm/30-support-vector-machines.qmd
+    - part: "Deep Learning"
+      chapters:
+      - 10-deep-learning/10-single-layer-neural-networks.qmd
+      - 10-deep-learning/20-fitting-neural-networks.qmd
+      - 10-deep-learning/30-multilayer-neural-networks.qmd
+      - 10-deep-learning/40-deep-learning.qmd
+    - part: "Language Models"
+      chapters:
+      - 14-language-models/10-large-language-models.qmd
 
 format:
   html:

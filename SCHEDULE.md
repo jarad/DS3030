@@ -36,8 +36,17 @@ run in step.
 | 13 | Nov 16 | SVMs                    | Ch 9        | HW10 |        | |
 | —  | Nov 23 | *Fall break*            | —           | —    | —      | |
 | 14 | Nov 30 | Clustering              | Ch 12       | HW11 |        | |
-| 15 | Dec 07 |                         | —           | HW12 |        | |
+| 15 | Dec 07 | Final week (to be decided) | —       | HW12 |        | |
 | —  | Dec 14 | *Finals week*           | —           | —    | —      | Final (tentatively Dec 15, 12-2 PM) |
+
+**Weeks 14 and 15 (revised 2026-11-29).** Week 14 (Mon Nov 30, Wed Dec 02, Fri Dec 04)
+covers clustering (ISLR2 Ch 12.4), examined on the final, because the weekly quiz for
+that reading is already in Canvas. What to teach in the final week (Mon Dec 07, Wed Dec 09)
+is undecided and is on the next-offering list in `LECTURE-LOG.md`; Fri Dec 11 is a final
+review. Chapters on neural networks (ISLR2 Ch 10), deep learning and large language
+models were written for this slot (`10-deep-learning/`, `14-language-models/`) and are
+available but not part of the Fall 2026 plan unless the instructor decides otherwise.
+The homework labels in this table are the syllabus's and may need to change with the topics.
 
 **Chapter 7 (splines and GAMs) no longer appears anywhere in the calendar** —
 the previous syllabus scheduled two weeks for it (Ch 7.1-7.4 and Ch 7.4-7.7)

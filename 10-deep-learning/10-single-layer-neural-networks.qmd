@@ -1,0 +1,1056 @@
+# Single-Layer Neural Networks
+
+[Slides for this lecture](10-single-layer-neural-networks_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+library("nnet")
+theme_set(theme_bw())
+
+# Printed output wraps at 80 characters.
+options(width = 80)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits)
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A large number with a thousands separator, for prose.
+big <- function(x) {
+  format(round(x), big.mark = ",", scientific = FALSE, trim = TRUE)
+}
+
+# A name set as code in prose.
+code <- function(x) {
+  paste0("`", x, "`")
+}
+
+# Color-blind-friendly (Okabe-Ito) colors and distinct shapes per class.
+class_colors <- c(PS = "#E69F00", WS = "#0072B2")
+class_shapes <- c(PS = 16, WS = 17)
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **state** the single-layer neural network
+$f(x) = \beta_0 + \sum_{k=1}^K\beta_k\,g\left(w_{k0} + \sum_{j=1}^p
+w_{kj}x_j\right)$, **define** each of its symbols, and **derive** its
+number of parameters, $K(p + 2) + 1$,
+- **explain** the hidden units $A_k$ as features learned from the data,
+**compare** them with basis functions chosen by hand, kernels, and trees,
+and **show** that logistic regression is the network without hidden units,
+- **define** the sigmoid, hyperbolic tangent, and ReLU activation
+functions, **explain** why the activation must be nonlinear, and **write**
+the output layer for a two-class response (logistic, a probability) and
+for a quantitative response (identity),
+- **fit** a single-layer network to standardized inputs with
+`nnet::nnet()`, and **interpret** the fitted hidden units' activations and
+the output estimates, intercept first,
+- **explain** how the number of hidden units $K$ controls flexibility, and
+**evaluate** a network against logistic regression by training and test
+error rate.
+:::
+
+This is the first of five lectures on neural networks. It builds a neural
+network with one hidden layer out of two things the course already has:
+logistic regression and features built from the explanatory variables. The
+reading is ISLR2 Section 10.1.
+
+## Cell segmentation
+
+### Cells
+
+**Question.** Segmenting a cell in an image means finding the cell's
+outline before measuring it, and some cells are segmented poorly. Can two
+of the image measurements tell whether a cell was segmented well?
+
+**Data.** `modeldata::cells` comes from a study (Hill, LaPan, Li, and
+Haney, 2007, *BMC Bioinformatics*) that developed models to predict which
+cells in a high-content screen were well segmented. It holds
+`r big(nrow(modeldata::cells))` cells, each in class `PS`, poorly
+segmented, or `WS`, well segmented. The observations are **cells**, and
+the study's own split, the column `case`, gives the training cells and the
+test cells. Of the package's `r ncol(modeldata::cells) - 2` measurements
+this lecture uses two explanatory variables, named here:
+
+- `volume`, the measurement `eq_ellipse_prolate_vol_ch_1` (by its name, an
+equivalent prolate ellipsoid volume computed from channel 1), and
+- `intensity`, the measurement `total_inten_ch_2` (by its name, the total
+intensity in channel 2; the package adds 1 to it, so that a value of 0
+can be logged).
+
+The class coded $y_i = 1$ is `WS`, the second level of the factor.
+
+```{r cells}
+# The seed, the date this file was created; set before every fit that
+# starts from random weights.
+seed <- 20261120
+set.seed(seed)
+
+# Two explanatory variables, and the study's training and test cells.
+cells <- modeldata::cells |>
+  select(case, class,
+         volume = eq_ellipse_prolate_vol_ch_1,
+         intensity = total_inten_ch_2)
+train <- filter(cells, case == "Train")
+test <- filter(cells, case == "Test")
+
+count(train, class)
+```
+
+The study's split gives `r big(nrow(train))` training cells and
+`r big(nrow(test))` test cells.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r cell-plot}
+#| output: false
+# Means and standard deviations of the logs among the training cells, for
+# the figures' aspect ratio (and for the features below).
+log_train <- log10(train[c("volume", "intensity")])
+center_train <- colMeans(log_train)
+s_train <- sapply(log_train, sd)
+
+# The figures are drawn in the base-10 logs, labeled in the original
+# units: volume at 1-2-5 values, intensity at powers of 10 with minor lines
+# midway in log space.
+volume_breaks <- c(50, 100, 200, 500, 1000, 2000, 5000)
+intensity_breaks <- 10^(0:5)
+x_scale <- scale_x_continuous(breaks = log10(volume_breaks),
+                              minor_breaks = NULL,
+                              labels = scales::label_comma()(volume_breaks))
+y_scale <- scale_y_continuous(breaks = log10(intensity_breaks),
+                              minor_breaks = seq(0.5, 5.5, by = 1),
+                              labels = scales::label_comma()(
+                                intensity_breaks))
+x_limits <- log10(c(55, 7500))
+y_limits <- log10(c(0.7, 6e5))
+stopifnot(between(range(log10(cells$volume)), x_limits[1], x_limits[2]),
+          between(range(log10(cells$intensity)), y_limits[1],
+                  y_limits[2]))
+
+# The cells' axes: one standard deviation of each log the same length; the
+# legend in the empty lower-right corner.
+cell_base <- function() {
+  ggplot(mapping = aes(x = log10(volume), y = log10(intensity))) +
+    x_scale +
+    y_scale +
+    coord_fixed(ratio = s_train[["volume"]] / s_train[["intensity"]],
+                xlim = x_limits, ylim = y_limits, expand = FALSE) +
+    scale_color_manual(values = class_colors) +
+    scale_shape_manual(values = class_shapes) +
+    labs(x = "Ellipsoid volume (log scale)",
+         y = "Channel 2 total intensity (log scale)",
+         color = "Class", shape = "Class") +
+    theme(legend.position = "inside",
+          legend.position.inside = c(0.97, 0.03),
+          legend.justification = c(1, 0))
+}
+
+# The points on top of any regions or lines drawn before them.
+cell_points <- function(data = train) {
+  geom_point(data = data, aes(color = class, shape = class),
+             size = 1.1, alpha = 0.8)
+}
+
+cell_plot <- cell_base() +
+  cell_points()
+```
+:::
+
+```{r cell-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+cell_plot
+```
+
+```{r cell-summary}
+#| include: false
+# Training cells with intensity above 30,000, and the share of them that
+# are well segmented; the same below.
+bright_cut <- 3e4
+bright <- train$intensity > bright_cut
+ws_bright <- mean(train$class[bright] == "WS")
+ws_dim <- mean(train$class[!bright] == "WS")
+
+# The brightest well-segmented training cell.
+ws_max <- max(train$intensity[train$class == "WS"])
+```
+
+The well-segmented cells (triangles) sit in a narrow band of high
+intensity, from about `r big(bright_cut)` up to `r big(signif(ws_max, 2))`.
+Below `r big(bright_cut)` almost every cell is poorly segmented:
+`r pct(ws_dim)` of those training cells are `WS`, against
+`r pct(ws_bright)` above it. The two classes overlap inside the band, so
+no line or band separates them perfectly.
+
+### Features
+
+Both explanatory variables are right-skewed: among the training cells,
+the largest `volume` is about
+`r big(signif(max(train$volume) / min(train$volume), 1))` times the
+smallest, and the largest `intensity` about
+`r big(signif(max(train$intensity) / min(train$intensity), 1))` times the
+smallest. The
+**features** that enter every model in this lecture are their base-10
+logarithms, standardized with the training cells' means and standard
+deviations: $x_1$ from `volume` and $x_2$ from `intensity`. A network calls
+the features that enter it its **inputs**. (Why standardize is under
+Standardization, below.)
+
+```{r inputs}
+# The inputs: standardized base-10 logs, with the training cells' values.
+add_x <- function(data) {
+  mutate(data,
+         x1 = (log10(volume) - center_train[["volume"]]) /
+           s_train[["volume"]],
+         x2 = (log10(intensity) - center_train[["intensity"]]) /
+           s_train[["intensity"]])
+}
+train <- add_x(train)
+test <- add_x(test)
+```
+
+### Linear boundary
+
+Logistic regression on the two features draws a line. Its fit to the
+training cells, and its test error rate:
+
+```{r logistic-fit}
+# Logistic regression on the two inputs; WS is the modeled class.
+logistic_fit <- glm(class ~ x1 + x2, data = train, family = binomial)
+coef(logistic_fit)
+
+# Test error rate, classifying at probability 0.5.
+p_logistic <- predict(logistic_fit, test, type = "response")
+mean(if_else(p_logistic > 0.5, "WS", "PS") != test$class)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r region-plot}
+#| output: false
+# A grid evenly spaced in the logs, covering the plot.
+grid <- expand_grid(
+  log_volume = seq(x_limits[1], x_limits[2], length.out = 300),
+  log_intensity = seq(y_limits[1], y_limits[2], length.out = 300)
+) |>
+  mutate(volume = 10^log_volume,
+         intensity = 10^log_intensity) |>
+  add_x()
+
+# A fit's WS region shaded, its boundary p = 0.5 drawn, cells on top.
+region_plot <- function(p_grid, data = train) {
+  grid_fit <- mutate(grid, p_hat = p_grid)
+  cell_base() +
+    geom_raster(data = grid_fit,
+                aes(x = log_volume, y = log_intensity,
+                    fill = p_hat > 0.5),
+                alpha = 0.35) +
+    scale_fill_manual(values = c(`FALSE` = "transparent",
+                                 `TRUE` = "grey55"),
+                      guide = "none") +
+    geom_contour(data = grid_fit,
+                 aes(x = log_volume, y = log_intensity, z = p_hat),
+                 breaks = 0.5, color = "black") +
+    cell_points(data)
+}
+
+logistic_plot <- region_plot(predict(logistic_fit, grid,
+                                     type = "response"))
+
+# Error rates of logistic regression, and of classifying every cell PS.
+logistic_test_error <- mean(if_else(p_logistic > 0.5, "WS", "PS") !=
+                              test$class)
+logistic_train_error <- mean(if_else(fitted(logistic_fit) > 0.5,
+                                     "WS", "PS") != train$class)
+all_ps_test_error <- mean(test$class != "PS")
+```
+:::
+
+```{r logistic-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+logistic_plot
+```
+
+The shaded region is classified `WS`. The line runs through the lower part
+of the band, so the well-segmented cells below it are misclassified, and
+everything above it is classified `WS`, however bright or large. Its test
+error rate is `r pct(logistic_test_error)`, against
+`r pct(all_ps_test_error)` for classifying every test cell `PS`.
+
+## Single-layer network
+
+The figure shows the training cells again.
+
+```{r network-data-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+cell_plot
+```
+
+### Model
+
+A **single-layer neural network** with $K$ hidden units models a function
+of $p$ inputs as
+
+$$
+f(x) = \beta_0 + \sum_{k=1}^K \beta_k A_k,
+\qquad
+A_k = h_k(x) = g\left(w_{k0} + \sum_{j=1}^p w_{kj}x_j\right),
+$$
+
+where
+
+- $x = (x_1, \ldots, x_p)$ is a value of the $p$ inputs; a single
+subscript $j$ on a generic point $x$ names its $j$th coordinate, as in the
+support vector chapters, and observation $i$'s coordinates are always
+$x_{ij}$,
+- $K$ is the number of **hidden units** (the textbook's symbol; not the
+number of classes of the classification lectures, which two classes do not
+need, nor the number of neighbors in KNN),
+- $w_{k0}$ and $w_{k1}, \ldots, w_{kp}$ are the intercept and the weights
+of hidden unit $k$,
+- $g$ is the **activation function**, a fixed nonlinear function of one
+number (not the link function of the generalized linear models lecture),
+- $A_k$ is the **activation** of hidden unit $k$ at $x$, and
+- $\beta_0$ and $\beta_1, \ldots, \beta_K$ are the intercept and the
+weights of the output.
+
+All of the $w_{kj}$ and $\beta_k$ are parameters, estimated from the
+training data; together they are the network's **weights**. The diagram
+behind the name has three **layers**: the $p$ inputs, the $K$ hidden units
+(the **hidden layer**), each computing $A_k$ from all the inputs, and the
+output, computing $f(x)$ from all the $A_k$.
+
+For the cells, $p = `r length(coef(logistic_fit)) - 1`$: the inputs are
+the features $x_1$ and $x_2$. With two classes, the model for the
+observations is
+
+$$
+Y_i \mid x_i \stackrel{ind}{\sim} \text{Bernoulli}\left[p(x_i)\right],
+\qquad
+p(x) = \Pr(Y = 1 \mid x) = \frac{e^{f(x)}}{1 + e^{f(x)}},
+$$
+
+where $p(x)$ is the probability that a cell with inputs $x$ is well
+segmented (the bare $p$ is the number of inputs; $p(x)$, with its
+argument, is the probability, as in the logistic regression lectures).
+
+### Loss
+
+For two classes the weights are estimated by minimizing the negative
+log-likelihood of the Bernoulli model,
+
+$$
+-\ell = -\sum_{i=1}^n\left\{y_i\log p(x_i) + (1 - y_i)
+\log\left[1 - p(x_i)\right]\right\},
+$$
+
+which is $n$ times the training log loss, as in logistic regression; for
+a quantitative response the loss is the residual sum of squares,
+$\sum_i\left[y_i - f(x_i)\right]^2$. $p(x_i)$ depends on all
+$K(p + 1) + K + 1$ weights, nonlinearly, and $-\ell$ has no closed-form
+minimizer and can have several local minima. `nnet()` minimizes it
+numerically, starting from random weights. How the minimization works, and
+what the starting weights do to it, is the next lecture.
+
+### Standardization
+
+`nnet()` draws its starting weights uniformly from $-0.7$ to $0.7$ (its
+argument `rang`). On an input measured in tens of thousands, such as
+`intensity` unlogged, a weight of that size makes
+$w_{k0} + \sum_j w_{kj}x_j$ huge, the activation (the sigmoid below) is
+flat there, at 0 or 1, and the minimization barely moves. On standardized
+inputs the starting combinations are of order 1, where the sigmoid is
+steep. Standardizing also puts every weight $w_{kj}$ on the same scale, per
+standard deviation of its input, which matters when the weights are
+penalized (a later lecture). The test cells are standardized with the
+training cells' means and standard deviations.
+
+### Fit
+
+`nnet()` takes a formula, like `glm()`. With a two-level factor response it
+models the probability of the second level, `WS`, with the logistic output
+and the negative log-likelihood above (its "entropy fitting"). `size` is
+$K$; `maxit` raises the limit on the number of iterations from its default
+of 100 so that the minimization finishes; `trace = FALSE` silences the
+progress report.
+
+```{r nnet-fit}
+# A single-layer network with K = 3 hidden units, from random weights.
+set.seed(seed)
+fit <- nnet(class ~ x1 + x2, data = train, size = 3, maxit = 2000,
+            trace = FALSE)
+summary(fit)
+```
+
+```{r nnet-check}
+#| include: false
+# Converged, and K(p + 2) + 1 weights.
+n_inputs <- fit$n[1]
+n_hidden <- fit$n[2]
+stopifnot(fit$convergence == 0,
+          length(fit$wts) == n_hidden * (n_inputs + 2) + 1)
+```
+
+The first line says the network is `r n_inputs`-`r n_hidden`-1: $p =
+`r n_inputs`$ inputs, $K = `r n_hidden`$ hidden units, one output. Each
+row of weights is one unit: `b->h1` is $\hat w_{10}$, `i1->h1` and
+`i2->h1` are $\hat w_{11}$ and $\hat w_{12}$, and the last row is the
+output, `b->o` for $\hat\beta_0$ and `h1->o` to `h3->o` for $\hat\beta_1$
+to $\hat\beta_3$. (`nnet()` writes `b` for "bias", the machine learning
+word for an intercept; these notes use intercept.)
+
+### Parameter count
+
+Each hidden unit has an intercept and one weight per input, $p + 1$
+weights, and the output has an intercept and one weight per hidden unit,
+$K + 1$. The total is
+
+$$
+K(p + 1) + K + 1 = K(p + 2) + 1,
+$$
+
+$`r n_hidden`(`r n_inputs` + 2) + 1 = `r length(fit$wts)`$ for the cells.
+Every hidden unit costs $p + 2$ parameters. Logistic regression on the
+same inputs has
+$p + 1 = `r length(coef(logistic_fit))`$.
+
+## Hidden units
+
+The tabs show the training cells with the activation $\hat A_k$ of each
+fitted hidden unit, shaded from white ($\hat A_k = 0$) to grey
+($\hat A_k = 1$), with a dashed line where $\hat A_k = 0.5$; the last tab
+shades the estimated probability $\hat p(x)$ the same way and draws the
+boundary $\hat p(x) = 0.5$.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r hidden-plot}
+#| output: false
+# The hidden units' weights as a K x (p + 1) matrix, one row per unit, and
+# the output's K + 1 weights.
+hidden_weights <- function(fit) {
+  K <- fit$n[2]
+  p <- fit$n[1]
+  matrix(fit$wts[seq_len(K * (p + 1))], nrow = K, byrow = TRUE)
+}
+output_weights <- function(fit) {
+  tail(fit$wts, fit$n[2] + 1)
+}
+
+# Activations of the hidden units: one column per unit.
+activations <- function(fit, data) {
+  inputs <- cbind(1, data$x1, data$x2)
+  plogis(inputs %*% t(hidden_weights(fit)))
+}
+
+w_hat <- hidden_weights(fit)
+beta_hat <- output_weights(fit)
+A_grid <- activations(fit, grid)
+p_grid <- drop(predict(fit, grid))
+
+# A quantity in [0, 1] shaded over the grid, its 0.5 contour drawn.
+shade_plot <- function(value, linetype) {
+  grid_value <- mutate(grid, value = value)
+  cell_base() +
+    geom_raster(data = grid_value,
+                aes(x = log_volume, y = log_intensity, fill = value),
+                alpha = 0.5) +
+    scale_fill_gradient(low = "white", high = "grey55",
+                        limits = c(0, 1), guide = "none") +
+    geom_contour(data = grid_value,
+                 aes(x = log_volume, y = log_intensity, z = value),
+                 breaks = 0.5,
+                 color = "black", linetype = linetype) +
+    cell_points()
+}
+hidden_plots <- lapply(seq_len(n_hidden), function(k) {
+  shade_plot(A_grid[, k], linetype = "dashed")
+})
+output_plot <- shade_plot(p_grid, linetype = "solid")
+
+# Where each unit's step sits: the intensity at which A_k = 0.5 at the
+# training cells' median volume, the direction of the step, and its width
+# from A_k = 0.12 to 0.88 in standard deviations.
+x1_median <- median(train$x1)
+volume_median <- median(train$volume)
+step_intensity <- 10^(center_train[["intensity"]] +
+  s_train[["intensity"]] * (-(w_hat[, 1] + w_hat[, 2] * x1_median) /
+                              w_hat[, 3]))
+step_up <- w_hat[, 3] > 0
+step_width <- 4 / sqrt(w_hat[, 2]^2 + w_hat[, 3]^2)
+direction <- if_else(step_up, "rises to 1", "falls to 0")
+
+# Every unit's step runs across intensity rather than volume here; unit 1
+# steps up, units 2 and 3 step down, unit 2 gradually, unit 3 sharply.
+stopifnot(all(abs(w_hat[, 3]) > abs(w_hat[, 2])),
+          identical(step_up, c(TRUE, FALSE, FALSE)),
+          step_width[2] > 0.5, step_width[3] < 0.05)
+step_label <- format(signif(step_intensity, 2), big.mark = ",",
+                     scientific = FALSE, trim = TRUE)
+
+# The estimated probability along the median volume.
+slice <- tibble(volume = volume_median,
+                intensity = 10^seq(0, log10(3e5), length.out = 2000)) |>
+  add_x() |>
+  mutate(p_hat = drop(predict(fit, pick(everything()))))
+slice_peak <- slice[which.max(slice$p_hat), ]
+slice_low <- slice[1, ]
+slice_top <- slice[nrow(slice), ]
+A_low <- drop(activations(fit, slice_low))
+A_top <- drop(activations(fit, slice_top))
+stopifnot(slice_peak$p_hat > slice_top$p_hat + 0.1,
+          all(abs(A_low - c(0, 1, 1)) < 0.01),
+          all(abs(A_top - c(1, 0, 0)) < 0.05))
+
+# Error rates of the K = 3 network.
+fit_train_error <- mean(predict(fit, train, type = "class") != train$class)
+fit_test_error <- mean(predict(fit, test, type = "class") != test$class)
+```
+:::
+
+::: {.panel-tabset}
+#### $\hat A_1$
+```{r hidden-1-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+hidden_plots[[1]]
+```
+
+#### $\hat A_2$
+```{r hidden-2-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+hidden_plots[[2]]
+```
+
+#### $\hat A_3$
+```{r hidden-3-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+hidden_plots[[3]]
+```
+
+#### $\hat p(x)$
+```{r hidden-output-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+output_plot
+```
+:::
+
+### Steps
+
+Each $\hat A_k$ in the tabs is a smooth step across a line. That follows
+from the form of $h_k$, a linear combination of the inputs passed through
+$g$: with the sigmoid activation that `nnet()` uses (defined below), $A_k$
+is constant along each line $w_{k0} + w_{k1}x_1 + w_{k2}x_2 = c$, equal to
+$0.5$ on the line where the combination is 0, and it rises toward 1 on one
+side and falls toward 0 on the other. The direction of the step is
+$(w_{k1}, w_{k2})$, and its steepness grows with
+$\|w_k\| = \left(w_{k1}^2 + w_{k2}^2\right)^{1/2}$: $A_k$ goes from $0.12$
+to $0.88$ as the combination goes from $-2$ to $2$, a distance of
+$4/\|w_k\|$ standard deviations across the line.
+
+All three fitted lines run across the intensity axis, tilted a little with
+volume. At the training cells' median volume, `r big(volume_median)`,
+
+- $\hat A_1$ `r direction[1]` as intensity rises past
+`r step_label[1]`, over `r fmt(step_width[1])` standard
+deviations across its line,
+- $\hat A_2$ `r direction[2]` as intensity rises past
+`r step_label[2]`, over `r fmt(step_width[2])` standard
+deviations across its line, a gradual step, and
+- $\hat A_3$ `r direction[3]` as intensity rises past
+`r step_label[3]`, over `r fmt(step_width[3], 3)` standard
+deviations across its line, nearly a hard step.
+
+$\hat A_3$'s step is that sharp because nothing in $-\ell$ stops its
+weights from growing: $\|\hat w_3\| =
+`r fmt_math(sqrt(sum(w_hat[3, -1]^2)), 0)`$. A penalty on the size of the
+weights, as in ridge regression, is the next lecture's remedy.
+
+### Activation functions
+
+The figure plots three activation functions against $z$, the linear
+combination $w_{k0} + \sum_j w_{kj}x_j$ a hidden unit computes.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r activation-plot}
+#| output: false
+# Three activation functions on a grid of z.
+activation_names <- c("Sigmoid", "Hyperbolic tangent", "ReLU")
+activations_long <- tibble(z = seq(-4, 4, by = 0.01)) |>
+  mutate(Sigmoid = plogis(z),
+         `Hyperbolic tangent` = tanh(z),
+         ReLU = pmax(0, z)) |>
+  pivot_longer(-z, names_to = "activation", values_to = "g") |>
+  mutate(activation = factor(activation, levels = activation_names))
+
+activation_plot <- ggplot(activations_long,
+                          aes(x = z, y = g,
+                              color = activation,
+                              linetype = activation)) +
+  geom_hline(yintercept = 0, color = "grey50") +
+  geom_line(linewidth = 1) +
+  scale_color_manual(values = c("#0072B2", "#D55E00", "#009E73")) +
+  scale_x_continuous(breaks = seq(-4, 4, by = 2),
+                     minor_breaks = seq(-3, 3, by = 2)) +
+  scale_y_continuous(breaks = seq(-1, 2, by = 1),
+                     minor_breaks = seq(-0.5, 1.5, by = 1)) +
+  coord_cartesian(xlim = c(-4, 4), ylim = c(-1.1, 2.1), expand = FALSE) +
+  labs(x = "z", y = "g(z)", color = NULL, linetype = NULL) +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.03, 0.97),
+        legend.justification = c(0, 1))
+```
+:::
+
+```{r activation-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 3.6
+activation_plot
+```
+
+- **Sigmoid**, $g(z) = e^z/\left(1 + e^z\right) = 1/\left(1 + e^{-z}\right)$,
+the logistic function of the logistic regression lectures, from 0 to 1.
+`nnet()`'s hidden units use it, so each fitted $\hat A_k$ in the tabs above
+is this curve along the direction $(\hat w_{k1}, \hat w_{k2})$.
+- **Hyperbolic tangent**,
+$g(z) = \tanh(z) = \left(e^z - e^{-z}\right)/\left(e^z + e^{-z}\right)
+= 2/\left(1 + e^{-2z}\right) - 1$, a sigmoid stretched to run from $-1$
+to 1.
+- **ReLU** (rectified linear unit), $g(z) = (z)_+ = \max(0, z)$, as in the
+lasso lecture: 0 for negative $z$ and $z$ itself for positive $z$. It is
+the usual choice in large networks, where it is fast to compute and its
+slope does not vanish for large $z$.
+
+The activation must be nonlinear. With $g(z) = z$,
+
+$$
+f(x) = \beta_0 + \sum_{k=1}^K\beta_k\left(w_{k0} + \sum_{j=1}^p
+w_{kj}x_j\right)
+= \left(\beta_0 + \sum_{k=1}^K\beta_kw_{k0}\right)
++ \sum_{j=1}^p\left(\sum_{k=1}^K\beta_kw_{kj}\right)x_j,
+$$
+
+a linear function of the inputs with intercept
+$\beta_0 + \sum_k\beta_kw_{k0}$ and slopes $\sum_k\beta_kw_{kj}$: the
+hidden layer adds parameters and no flexibility. On the cells, the three
+fitted units would then add up to a single line, the boundary logistic
+regression already drew.
+
+### Output layer
+
+**Two classes.** The output $f(x)$ is on the log-odds scale, and the
+logistic function turns it into the probability
+$p(x) = e^{f(x)}/\left(1 + e^{f(x)}\right)$ of the class coded 1, exactly
+as the linear predictor does in logistic regression. A new observation is
+classified `WS` when $\hat p(x) > 0.5$, that is, when $\hat f(x) > 0$.
+
+**Quantitative response.** The output is $f(x)$ itself, the identity,
+modeling the mean as linear regression does, $E[Y \mid x] = f(x)$, with
+$Y_i = f(x_i) + \epsilon_i$ with
+$\epsilon_i \stackrel{ind}{\sim} N\left(0, \sigma^2\right)$, under which
+minimizing the residual sum of squares is maximum likelihood ($\sigma^2$ is
+the error variance). `nnet()` fits it with `linout = TRUE` (linear
+output). The hidden layer is unchanged; only the last step and the loss
+differ.
+
+### Output estimates
+
+The intercept comes first: $\hat\beta_0 = `r fmt_math(beta_hat[1])`$ is
+the estimated log-odds of `WS` when every hidden unit is off
+($\hat A_k = 0$). Each $\hat\beta_k$ is the change in the estimated
+log-odds when unit $k$ turns fully on:
+$\hat\beta_1 = `r fmt_math(beta_hat[2])`$,
+$\hat\beta_2 = `r fmt_math(beta_hat[3])`$, and
+$\hat\beta_3 = `r fmt_math(beta_hat[4])`$. Unlike a logistic regression
+estimate, $\hat\beta_k$ is not the change per unit of an input, because
+$\hat A_k$ is not one: it is a feature the fit built.
+
+Follow the median volume up the intensity axis. At intensity
+`r big(slice_low$intensity)`, $\hat A_1 \approx 0$ and
+$\hat A_2 \approx \hat A_3 \approx 1$, so
+$\hat f(x) \approx \hat\beta_0 + \hat\beta_2 + \hat\beta_3$ and
+$\hat p(x) = `r fmt_math(slice_low$p_hat, 3)`$. Above $\hat A_1$'s step,
+$\hat A_3$ is off, $\hat A_1$ is on, and the gradual $\hat A_2$ is still
+partly on, and $\hat p(x)$ peaks at `r fmt(slice_peak$p_hat)` at intensity
+`r format(signif(slice_peak$intensity, 2), big.mark = ",")`. At intensity
+`r big(slice_top$intensity)` $\hat A_2$ has turned off too,
+$\hat f(x) \approx \hat\beta_0 + \hat\beta_1$, and $\hat p(x)$ has fallen
+to `r fmt(slice_top$p_hat)`. The boundary $\hat p(x) = 0.5$ in the last
+tab encloses a band, tilted with volume. The network misclassifies
+`r pct(fit_train_error)` of the training cells and `r pct(fit_test_error)`
+of the test cells, against `r pct(logistic_test_error)` for logistic
+regression.
+
+::: {.callout-note collapse="true"}
+### For example,
+```{r one-cell}
+#| include: false
+# The first test cell, by hand.
+cell_1 <- test[1, ]
+A_1 <- drop(activations(fit, cell_1))
+f_1 <- beta_hat[1] + sum(beta_hat[-1] * A_1)
+p_1 <- plogis(f_1)
+stopifnot(isTRUE(all.equal(p_1, drop(predict(fit, cell_1)),
+                           check.attributes = FALSE)))
+
+# Hidden unit 1's linear combination for this cell.
+z_1 <- sum(w_hat[1, ] * c(1, cell_1$x1, cell_1$x2))
+```
+The first test cell has volume `r big(cell_1$volume)` and intensity
+`r big(cell_1$intensity)`, so
+$x_1 = `r fmt_math(cell_1$x1, 3)`$ and
+$x_2 = `r fmt_math(cell_1$x2, 3)`$. Hidden unit 1's linear combination is
+
+$$
+\hat w_{10} + \hat w_{11}x_1 + \hat w_{12}x_2
+= `r fmt_math(w_hat[1, 1], 3)` + (`r fmt_math(w_hat[1, 2], 3)`)
+(`r fmt_math(cell_1$x1, 3)`) + (`r fmt_math(w_hat[1, 3], 3)`)
+(`r fmt_math(cell_1$x2, 3)`) = `r fmt_math(z_1, 1)`,
+$$
+
+so $\hat A_1 = 1/\left[1 + e^{-(`r fmt_math(z_1, 1)`)}\right]
+= `r fmt_math(A_1[1], 3)`$. The same computation for the other two units
+gives
+
+$$
+\hat A_k = \frac{1}{1 + \exp\left[-\left(\hat w_{k0} + \hat w_{k1}x_1 +
+\hat w_{k2}x_2\right)\right]}:
+\quad
+\hat A_1 = `r fmt_math(A_1[1], 3)`,\quad
+\hat A_2 = `r fmt_math(A_1[2], 3)`,\quad
+\hat A_3 = `r fmt_math(A_1[3], 3)`,
+$$
+
+so
+$\hat f(x) = `r fmt_math(beta_hat[1])` + (`r fmt_math(beta_hat[2])`)
+(`r fmt_math(A_1[1], 3)`) + (`r fmt_math(beta_hat[3])`)
+(`r fmt_math(A_1[2], 3)`) + (`r fmt_math(beta_hat[4])`)
+(`r fmt_math(A_1[3], 3)`) = `r fmt_math(f_1)`$ and
+$\hat p(x) = 1/\left(1 + e^{-\hat f(x)}\right) = `r fmt_math(p_1, 3)`$,
+the value `predict(fit, test[1, ])` returns. The cell is classified
+`r code(if_else(p_1 > 0.5, "WS", "PS"))`; it is
+`r code(as.character(cell_1$class))`.
+:::
+
+### Learned features
+
+Each $A_k = h_k(x)$ is a feature, a function of the inputs that enters
+$f(x)$ linearly with weight $\beta_k$. Given the $A_k$, the model is a
+logistic regression on $K$ features,
+$\log\left\{p(x)/\left[1 - p(x)\right]\right\} = \beta_0 +
+\sum_k\beta_kA_k$. That is the model of the feature engineering lecture,
+with $h_k$ in place of $h_j$, and one difference: there, the basis
+functions $h_j$ were fixed before the fit (a square, a product), and only
+the $\beta_j$ were estimated. Here each $h_k$ has its own weights
+$w_{k0}, \ldots, w_{kp}$, estimated together with the $\beta_k$, so the
+network **learns** its features from the data.
+
+On the cells, refitting `glm()` with the three fitted activations of the
+training cells as features gives back the output estimates, because at
+the minimum of $-\ell$ the $\beta_k$ are the maximum likelihood estimates
+for those features:
+
+```{r output-glm}
+# Logistic regression on the fitted activations as features.
+A_train <- activations(fit, train)
+output_glm <- glm(train$class ~ A_train, family = binomial)
+rbind(nnet = beta_hat, glm = coef(output_glm))
+```
+
+```{r output-glm-check}
+#| include: false
+stopifnot(isTRUE(all.equal(beta_hat, unname(coef(output_glm)),
+                           tolerance = 1e-2)))
+```
+
+### Other features
+
+The course has built features three other ways:
+
+- **Basis functions chosen by hand** (feature engineering): powers,
+products, indicators of bins. Fixed before the fit; the fit estimates only
+their weights.
+- **Kernels** (support vector machines): a polynomial or radial kernel is
+the inner product of an enlarged set of features, fixed by the kernel and
+its tuning parameters, never listed.
+- **Trees**: each leaf is an indicator feature of a rectangular region,
+$\mathrm{I}(x \in R_\ell)$, and the regions are found from the data by
+greedy splits on one explanatory variable at a time.
+
+A network is closest to a tree in that its features are found from the
+data, and closest to basis functions in that its features are smooth
+functions of all the inputs. Unlike a tree's, its steps can face any
+direction, not only along an axis.
+
+**Logistic regression is the network without hidden units.** With $K = 0$
+and the inputs connected directly to the output,
+$f(x) = \beta_0 + \sum_j\beta_jx_j$, the linear predictor of logistic
+regression. `nnet()` fits that network with `size = 0` and `skip = TRUE`
+(skip-layer connections, from the inputs straight to the output), and on
+the cells its estimates are those of `glm()`:
+
+```{r no-hidden-fit}
+# No hidden units, inputs connected straight to the output.
+set.seed(seed)
+fit_0 <- nnet(class ~ x1 + x2, data = train, size = 0, skip = TRUE,
+              trace = FALSE)
+rbind(nnet = fit_0$wts, glm = coef(logistic_fit))
+```
+
+```{r no-hidden-check}
+#| include: false
+stopifnot(isTRUE(all.equal(fit_0$wts, unname(coef(logistic_fit)),
+                           tolerance = 1e-3)))
+```
+
+## Flexibility
+
+::: {.callout-note collapse="true"}
+### Code
+```{r flexibility-plot}
+#| output: false
+# Networks with K hidden units, each the best of five random starts by the
+# minimized -loglik; the first start repeats the K = 3 fit above.
+fit_best <- function(K, starts = 5) {
+  set.seed(seed)
+  fits <- lapply(seq_len(starts), function(s) {
+    nnet(class ~ x1 + x2, data = train, size = K, maxit = 2000,
+         trace = FALSE)
+  })
+  values <- sapply(fits, function(one) {
+    one$value
+  })
+  fits[[which.min(values)]]
+}
+sizes <- c(1, 3, 10, 30)
+size_fits <- lapply(sizes, fit_best)
+stopifnot(all(sapply(size_fits, function(one) {
+  one$convergence == 0
+})))
+stopifnot(isTRUE(all.equal(size_fits[[2]]$wts, fit$wts)))
+n_starts <- formals(fit_best)$starts
+
+size_plots <- lapply(size_fits, function(one) {
+  region_plot(drop(predict(one, grid)))
+})
+
+# Training log loss, training and test error rates.
+error_of <- function(fit, data) {
+  mean(predict(fit, data, type = "class") != data$class)
+}
+size_table <- tibble(
+  Model = c("Logistic regression", paste("Network, K =", sizes)),
+  Parameters = c(length(coef(logistic_fit)),
+                 sizes * (n_inputs + 2) + 1),
+  `Training log loss` = c(deviance(logistic_fit) / 2,
+                          sapply(size_fits, function(one) {
+                            one$value
+                          })) / nrow(train),
+  `Training error rate` = c(logistic_train_error,
+                            sapply(size_fits, error_of, data = train)),
+  `Test error rate` = c(logistic_test_error,
+                        sapply(size_fits, error_of, data = test))
+)
+size_kable <- size_table |>
+  mutate(across(c(`Training error rate`, `Test error rate`),
+                function(x) {
+                  paste0(formatC(100 * x, format = "f", digits = 1), "%")
+                }),
+         `Training log loss` = formatC(`Training log loss`, format = "f",
+                                       digits = 3)) |>
+  knitr::kable(align = "lrrrr")
+
+# The K = 1 network's probability runs between logistic(beta_0) and
+# logistic(beta_0 + beta_1).
+beta_1 <- output_weights(size_fits[[1]])
+p_range_1 <- sort(plogis(c(beta_1[1], sum(beta_1))))
+test_errors <- size_table$`Test error rate`
+stopifnot(test_errors[5] > test_errors[1],
+          which.min(test_errors[-1]) == 2,
+          size_table$`Training log loss`[5] <
+            size_table$`Training log loss`[4])
+
+# Standard error of one test error rate near the K = 3 network's, and the
+# spread of the K = 1, 3, 10 rates.
+se_test <- sqrt(test_errors[3] * (1 - test_errors[3]) / nrow(test))
+spread_small <- diff(range(test_errors[2:4]))
+gap_30 <- test_errors[5] - test_errors[3]
+stopifnot(spread_small < 1.5 * se_test, gap_30 > 3 * se_test)
+```
+:::
+
+### Boundaries
+
+The tabs show the training cells, and then the networks with
+$K = `r sizes[1]`$, `r sizes[2]`, `r sizes[3]`, and `r sizes[4]` hidden
+units, each shading the region classified `WS` and drawing the boundary
+$\hat p(x) = 0.5$.
+
+::: {.panel-tabset}
+#### Training cells
+```{r size-data-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+cell_plot
+```
+
+#### K = `r sizes[1]`
+```{r size-1-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+size_plots[[1]]
+```
+
+#### K = `r sizes[2]`
+```{r size-3-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+size_plots[[2]]
+```
+
+#### K = `r sizes[3]`
+```{r size-10-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+size_plots[[3]]
+```
+
+#### K = `r sizes[4]`
+```{r size-30-figure}
+#| echo: false
+#| fig-width: 5.4
+#| fig-height: 4.4
+size_plots[[4]]
+```
+:::
+
+Each network is the best of `r n_starts` fits from random starting
+weights, by the minimized $-\ell$ (different starts can stop at different
+local minima, the next lecture's subject); the $K = `r sizes[2]`$ tab is
+the fit above. With $K = `r sizes[1]`$ the boundary is a line: $\hat p(x)$ is an
+increasing or decreasing function of the one hidden unit's linear
+combination, so $\hat p(x) = 0.5$ on a line. It differs from logistic
+regression's line: $\hat p(x)$ runs only between
+$e^{\hat\beta_0}/\left(1 + e^{\hat\beta_0}\right) = `r fmt(p_range_1[1], 3)`$
+and
+$e^{\hat\beta_0 + \hat\beta_1}/\left(1 + e^{\hat\beta_0 + \hat\beta_1}\right)
+= `r fmt(p_range_1[2], 3)`$
+rather than from 0 to 1. With $K = `r sizes[2]`$ the boundary encloses the
+band. With $K = `r sizes[3]`$ and $K = `r sizes[4]`$ the boundary bends
+around small groups of training cells and adds regions where there are few
+cells or none, including thin slivers where $\hat p(x)$ only just reaches
+0.5.
+
+### Test error
+
+```{r size-table}
+#| echo: false
+size_kable
+```
+
+The training log loss falls as $K$ grows, from
+`r fmt(size_table[["Training log loss"]][2], 3)` with $K = `r sizes[1]`$ to
+`r fmt(size_table[["Training log loss"]][5], 3)` with
+$K = `r sizes[4]`$. The test error rate does not follow. With
+`r big(nrow(test))` test cells, the
+standard error of a test error rate near `r pct(test_errors[3])` is
+$\sqrt{\hat e\left(1 - \hat e\right)/n} = `r fmt_math(100 * se_test, 1)`$
+percentage points, with $\hat e$ the error rate and $n$ the number of test
+cells. The networks with $K = `r sizes[1]`$, `r sizes[2]`, and
+`r sizes[3]` differ by at most
+`r fmt(100 * spread_small, 1)` percentage points, about
+`r fmt(spread_small / se_test, 1)` standard errors, too little for this
+one test split to rank them. The network with
+$K = `r sizes[4]`$ is `r fmt(100 * gap_30, 1)` percentage points worse
+than $K = `r sizes[2]`$, about `r fmt(gap_30 / se_test, 0)` standard
+errors, and worse
+than logistic regression's `r pct(logistic_test_error)`: the overfitting
+of every flexible method in the course. $K$ is a tuning parameter, and
+choosing it by cross-validation on the training cells, together with the
+penalty that controls flexibility without changing $K$, is for later
+lectures, which also compare networks with the course's other
+classifiers.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+A single hidden layer is already very flexible: the **universal
+approximation theorem** (Cybenko, 1989; Hornik, 1991) says that with
+enough hidden units it can approximate any continuous function on a closed,
+bounded set of inputs as closely as wanted, though it says nothing about
+how many units that takes or whether fitting finds them. **Projection
+pursuit regression** has the same form, $\sum_k g_k\left(w_k^\top x\right)$,
+with a different smooth function $g_k$ for each direction, estimated from
+the data rather than fixed; see *The Elements of Statistical Learning*
+(Hastie, Tibshirani, and Friedman), Section 11.2. `nnet()` also fits
+networks with both hidden units and skip-layer connections
+(`skip = TRUE` with `size` above 0), a logistic regression plus learned
+features. Other activations are in use, among them the leaky ReLU and the
+GELU in large language models.
+:::
+
+## Conclusion
+
+A single-layer neural network models a function of $p$ inputs as
+$f(x) = \beta_0 + \sum_{k=1}^K\beta_kA_k$, where each hidden unit's
+activation $A_k = g\left(w_{k0} + \sum_jw_{kj}x_j\right)$ is a nonlinear
+activation function of a linear combination of the inputs. The hidden
+units are features, like the basis functions of feature engineering, but
+their weights are estimated with the output's, so the network learns its
+features from the data instead of being given them; kernels fix the
+features in advance and trees learn indicator features of rectangles. With
+no hidden units and the inputs connected to the output, the network is
+logistic regression. It has $K(p + 2) + 1$ parameters.
+
+The activation must be nonlinear, or the network collapses to a linear
+model; the sigmoid, hyperbolic tangent and ReLU are the common choices,
+and with the sigmoid each hidden unit is a smooth step across a line in
+the inputs. For two classes the output passes $f(x)$ through the logistic
+function to give a probability and the weights minimize the negative
+log-likelihood, $n$ times the training log loss; for a quantitative
+response the output is $f(x)$ itself and the loss is the residual sum of
+squares. Inputs are standardized before fitting. The number of hidden
+units sets the flexibility: few give a boundary close to a line, many fit
+the training data ever more closely and eventually overfit. $K$ is
+therefore a tuning parameter, chosen by cross-validation on the training
+data, not by training error; a single test split, with its standard
+error, often cannot separate neighboring values of $K$.
+
+The next lecture, fitting neural networks, opens the minimization this
+lecture left to `nnet()`: gradient descent, backpropagation to compute the
+gradient, the role of the starting weights, and penalties on the weights.

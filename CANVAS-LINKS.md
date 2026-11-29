@@ -49,6 +49,11 @@ Update this whenever a chapter file is renamed or a new one is registered in
 | 2026-11-14 | New | | 09-svm/10-maximal-margin-classifier.qmd | |
 | 2026-11-14 | New | | 09-svm/20-support-vector-classifier.qmd | |
 | 2026-11-14 | New | | 09-svm/30-support-vector-machines.qmd | |
+| 2026-11-20 | New | | 10-deep-learning/10-single-layer-neural-networks.qmd | |
+| 2026-11-20 | New | | 10-deep-learning/20-fitting-neural-networks.qmd | |
+| 2026-11-20 | New | | 10-deep-learning/30-multilayer-neural-networks.qmd | |
+| 2026-11-20 | New | | 10-deep-learning/40-deep-learning.qmd | |
+| 2026-11-20 | New | | 14-language-models/10-large-language-models.qmd | |
 
 The 2026-10-06 split moved LDA's Classifier evaluation, Credit card findings,
 and Student strata sections out of `04-classification/50-lda.html` into

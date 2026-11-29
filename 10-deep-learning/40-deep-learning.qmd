@@ -1,0 +1,1176 @@
+# Deep Learning
+
+[Slides for this lecture](40-deep-learning_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+library("nnet")
+theme_set(theme_bw())
+
+# The chapter's seed, the date the file was created; set before every fit
+# that starts from random weights.
+seed <- 20261120
+set.seed(seed)
+
+# Printed output wraps at 80 characters.
+options(width = 80)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits)
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A large number with a thousands separator, for prose and for $...$.
+big <- function(x) {
+  format(round(x), big.mark = ",", scientific = FALSE, trim = TRUE)
+}
+big_math <- function(x) {
+  format(round(x), big.mark = "{,}", scientific = FALSE, trim = TRUE)
+}
+
+# Color-blind-friendly (Okabe-Ito) colors and distinct shapes per class.
+class_colors <- c(PS = "#E69F00", WS = "#0072B2")
+class_shapes <- c(PS = 16, WS = 17)
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **describe** what deep learning adds to the networks of the previous
+lectures (depth, scale, and representations learned from raw inputs), and
+**recognize** each as an extension of features, flexibility, and
+regularization from earlier in the course,
+- **explain** how a convolution applies one small filter at every position
+of an image, why its shared weights need far fewer parameters than a fully
+connected hidden layer, and what pooling and stacked layers do,
+- **explain** why a fully connected network does not suit sequences such as
+text, audio, and time series, and **describe** the recurrent idea of
+reusing the same weights at every step,
+- **describe** representation learning and transfer learning, and
+**compare** learned features with hand-built features, principal
+components, and kernels,
+- **explain** how overfitting, regularization, cross-validation, and
+interpretability carry over to deep networks, and **recognize** when a
+simpler method is the better choice.
+:::
+
+This is the fourth of five lectures on neural networks, and the first of
+two that are **not examined**: nothing in this lecture or the next is on
+the final exam. The previous three lectures built, fit, and stacked
+neural networks, mostly on two measurements of cells. This lecture is a map of
+what lies beyond them: what makes deep learning deep, the networks built
+for images and for sequences, and how the course's ideas about features,
+flexibility, and held-out evaluation carry over. The optional reading is
+ISLR2 Sections 10.3 to 10.6.
+
+## Course networks
+
+The running example of the previous lectures is `modeldata::cells`: the
+study's training cells and test cells, each poorly segmented (`PS`) or
+well segmented (`WS`), with inputs $x_1$ and $x_2$, the standardized
+base-10 logarithms of a cell's ellipsoid volume and channel 2 total
+intensity.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r cells}
+#| output: false
+# Two explanatory variables, and the study's training and test cells.
+cells <- modeldata::cells |>
+  select(case, class,
+         volume = eq_ellipse_prolate_vol_ch_1,
+         intensity = total_inten_ch_2)
+train <- filter(cells, case == "Train")
+test <- filter(cells, case == "Test")
+
+# Means and standard deviations of the logs among the training cells.
+log_train <- log10(train[c("volume", "intensity")])
+center_train <- colMeans(log_train)
+s_train <- sapply(log_train, sd)
+
+# The inputs: standardized base-10 logs, with the training cells' values.
+add_x <- function(data) {
+  mutate(data,
+         x1 = (log10(volume) - center_train[["volume"]]) /
+           s_train[["volume"]],
+         x2 = (log10(intensity) - center_train[["intensity"]]) /
+           s_train[["intensity"]])
+}
+train <- add_x(train)
+test <- add_x(test)
+
+# Several starts; keep the fit with the smallest minimized criterion.
+fit_best <- function(K, decay = 0, starts = 5) {
+  set.seed(seed)
+  fits <- lapply(seq_len(starts), function(s) {
+    nnet(class ~ x1 + x2, data = train, size = K, decay = decay,
+         maxit = 2000, trace = FALSE)
+  })
+  values <- sapply(fits, function(one) {
+    one$value
+  })
+  fits[[which.min(values)]]
+}
+
+# Error rate of a fitted model on a set of cells.
+error_of <- function(fit, data) {
+  mean(predict(fit, data, type = "class") != data$class)
+}
+```
+:::
+
+The previous lectures fit logistic regression and single-layer networks
+with $K$ hidden units, without weight decay and with weight decay
+$\lambda = 0.01$, the value cross-validation chose. A network with 30
+hidden units and weight decay, the best of five random starts:
+
+```{r wide-fit}
+# Thirty hidden units with weight decay, the best of five random starts.
+wide_fit <- fit_best(30, decay = 0.01)
+tibble(weights = length(wide_fit$wts),
+       test_error = error_of(wide_fit, test))
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r network-fits}
+#| output: false
+# Logistic regression, and networks with K hidden units without and with
+# weight decay, each the best of five starts.
+logistic_fit <- glm(class ~ x1 + x2, data = train, family = binomial)
+logistic_class <- function(data) {
+  p_hat <- predict(logistic_fit, data, type = "response")
+  if_else(p_hat > 0.5, "WS", "PS")
+}
+sizes <- c(1, 3, 10, 30)
+decays <- c(0, 0.01)
+sweep_fits <- expand_grid(decay = decays, K = sizes) |>
+  mutate(fit = map2(K, decay, function(k, lambda) {
+           fit_best(k, decay = lambda)
+         }),
+         parameters = map_dbl(fit, function(one) {
+           length(one$wts)
+         }),
+         train_error = map_dbl(fit, error_of, data = train),
+         test_error = map_dbl(fit, error_of, data = test))
+
+# Every fit converged; the last is the network fit above.
+convergence <- map_dbl(sweep_fits$fit, function(one) {
+  one$convergence
+})
+stopifnot(all(convergence == 0),
+          isTRUE(all.equal(sweep_fits$fit[[8]]$wts, wide_fit$wts)))
+
+logistic_row <- tibble(
+  model = "Logistic regression",
+  features = "$x_1$ and $x_2$, chosen by hand",
+  parameters = length(coef(logistic_fit)),
+  train_error = mean(logistic_class(train) != train$class),
+  test_error = mean(logistic_class(test) != test$class)
+)
+
+# Rows of the sweep for the table: K = 3 and K = 30 without decay, and
+# K = 30 with decay.
+network_rows <- sweep_fits |>
+  filter((K == 3 & decay == 0) | K == 30) |>
+  mutate(model = if_else(decay == 0,
+                         paste0("Network, K = ", K),
+                         paste0("Network, K = ", K, ", decay ", decay)),
+         features = paste(K, "hidden units, learned")) |>
+  select(model, features, parameters, train_error, test_error)
+networks <- bind_rows(logistic_row, network_rows)
+
+# The values quoted in the text.
+k3 <- filter(sweep_fits, K == 3, decay == 0)
+k30 <- filter(sweep_fits, K == 30, decay == 0)
+k30_decay <- filter(sweep_fits, K == 30, decay == 0.01)
+stopifnot(k3$test_error < logistic_row$test_error,
+          k30$train_error < k3$train_error,
+          k30$test_error > k3$test_error,
+          k30_decay$test_error < k30$test_error)
+
+networks_kable <- networks |>
+  mutate(across(c(train_error, test_error), function(x) {
+    paste0(formatC(100 * x, format = "f", digits = 1), "%")
+  })) |>
+  knitr::kable(col.names = c("Model", "Features", "Parameters",
+                             "Training error rate", "Test error rate"),
+               align = "llrrr")
+```
+:::
+
+```{r networks-table}
+#| echo: false
+networks_kable
+```
+
+Read down the table:
+
+- Logistic regression has `r logistic_row$parameters` parameters, and its
+features are the two that were built by hand (a logarithm, then
+standardization). Its test error rate is `r pct(logistic_row$test_error)`.
+- The network with $K = 3$ hidden units **learns** three features of $x_1$
+and $x_2$ and has `r k3$parameters` weights; its boundary encloses the band
+of well-segmented cells, and its test error rate is
+`r pct(k3$test_error)`.
+- With $K = 30$ and `r k30$parameters` weights, the training error rate
+falls to `r pct(k30$train_error)`, but the test error rate rises to
+`r pct(k30$test_error)`: too flexible for `r big(nrow(train))` training
+cells.
+- The same `r k30_decay$parameters` weights with weight decay, the ridge
+penalty, have a test error rate of `r pct(k30_decay$test_error)`.
+
+Deep learning pushes every row of this table further: many more weights,
+features learned rather than built, and flexibility held in check by
+regularization and judged on held-out data.
+
+## Three changes
+
+### Depth
+
+The previous lecture stacked hidden layers: each layer's hidden units are
+functions of the previous layer's activations, so the second layer's
+features are features of features. A **deep** network has many hidden
+layers. A single hidden layer with enough units can already approximate any
+continuous function on a closed and bounded set of inputs as closely as we
+like; depth is a way to build complicated functions from simple pieces,
+reusing the features of one layer in many features of the next. The previous
+lecture found that on two inputs a wider single layer can do as well, and
+that the gradient reaching the first layers of a deep network can vanish,
+which the ReLU activation reduces.
+
+### Scale
+
+The cells have `r big(nrow(train))` training observations and two inputs.
+The problems deep learning is known for have far more of both. A
+grayscale image is one number per pixel, so even a small one, like the
+image of the next section, has thousands of inputs, and a color image has
+three numbers per pixel. Networks for such data have millions of weights
+or more and are fit to very large training sets. That is feasible because
+of two things the previous lectures covered and one they did not:
+mini-batch gradient descent, whose cost per step does not grow with $n$;
+backpropagation, which computes the whole gradient at a cost of a small
+multiple of one pass through the network; and
+hardware that does many arithmetic operations at once (Computation,
+below).
+
+### Learned representations
+
+Every model in the table above enters $x_1$ and $x_2$, features someone
+chose: the logarithm and the standardization came from looking at the
+data. The feature engineering lecture built more such features by hand:
+powers, products, bins. A deep network is given the raw inputs (pixel
+values, characters, sound samples) and its hidden layers learn the
+features. The activations of a hidden layer are a **representation** of
+the observation: the same observation, re-expressed in features the
+network found useful for the task.
+
+## Convolutional networks
+
+### Images
+
+An image is a matrix of numbers. `datasets::volcano` records the elevation
+of Maunga Whau (Mount Eden), a volcano in Auckland, New Zealand, on a 10 m
+by 10 m grid (its help page does not give the unit of the elevations).
+Turned on its side so that it is wider than tall, it is an image of
+`r nrow(t(volcano))` rows and `r ncol(t(volcano))` columns, one pixel per
+grid point. Its top-left corner:
+
+```{r volcano}
+# Maunga Whau's elevations as an image, one pixel per grid point.
+elevation <- t(datasets::volcano)
+dim(elevation)
+elevation[1:5, 1:8]
+```
+
+The figure draws the whole matrix, each pixel shaded by its value, with
+row 1 at the top, as in an image.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r elevation-plot}
+#| output: false
+# A matrix as tiles in the image's pixel coordinates: entry (1, 1) is
+# centered at pixel `first` in both directions, and entries are `step`
+# pixels apart.
+map_tiles <- function(m, first = 1, step = 1) {
+  expand_grid(r = seq_len(nrow(m)), c = seq_len(ncol(m))) |>
+    mutate(value = m[cbind(r, c)],
+           row = first + (r - 1) * step,
+           col = first + (c - 1) * step)
+}
+
+# Every map on the same axes: rows down from the top, as in an image, and
+# the same limits whatever the size of the matrix drawn.
+map_plot <- function(m, legend, first = 1, step = 1) {
+  ggplot(map_tiles(m, first, step), aes(x = col, y = row, fill = value)) +
+    geom_raster() +
+    scale_x_continuous(breaks = seq(0, 80, by = 20),
+                       minor_breaks = seq(10, 90, by = 20)) +
+    scale_y_reverse(breaks = seq(0, 60, by = 20),
+                    minor_breaks = seq(10, 50, by = 20)) +
+    scale_fill_viridis_c() +
+    coord_fixed(xlim = c(0.5, ncol(elevation) + 0.5),
+                ylim = c(nrow(elevation) + 0.5, 0.5), expand = FALSE) +
+    labs(x = "Column", y = "Row", fill = legend) +
+    guides(fill = guide_colorbar(title.position = "top",
+                                 title.hjust = 0.5)) +
+    theme(legend.position = "bottom",
+          legend.key.width = unit(1.5, "cm"))
+}
+
+elevation_plot <- map_plot(elevation, "Elevation")
+```
+:::
+
+```{r elevation-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.3
+elevation_plot
+```
+
+The image shows the volcano: elevations from `r min(elevation)` to
+`r max(elevation)`, a horseshoe of high ground on the left with a crater
+inside it near column 30, and lower ground falling away to the right.
+
+### Convolution
+
+A **convolution** slides a small matrix of weights, a **filter**, over the
+image and computes, at every position, the sum of the filter's weights
+times the pixels under it. With a $3 \times 3$ filter,
+
+$$
+z_{rc} = \sum_{a=1}^{3}\sum_{b=1}^{3}F_{ab}\,x_{r+a-2,\,c+b-2},
+\qquad r = 2, \ldots, R - 1, \quad c = 2, \ldots, C - 1,
+$$
+
+where
+
+- $x_{rc}$ is the pixel in row $r$ and column $c$ of the image (here an
+elevation), and $R$ and $C$ are the numbers of rows and columns,
+- $\mathbf{F}$ is the filter, a $3 \times 3$ matrix with entries $F_{ab}$,
+the weights, and
+- $z_{rc}$ is the output at position $(r, c)$: the filter laid over the
+$3 \times 3$ patch centered on pixel $(r, c)$, multiplied entry by entry
+with it, and summed.
+
+The filter fits only where the whole patch is inside the image, so the
+output has $R - 2$ rows and $C - 2$ columns, and the figures draw each
+output at the center of its patch. (Signal processing calls this sum a
+cross-correlation and flips the filter for a convolution; deep learning
+uses the word convolution for the sum as written.) In R, looping over the
+nine filter weights rather than over the positions, with entry
+$(r - 1, c - 1)$ of the result holding $z_{rc}$:
+
+```{r convolve}
+# Apply a square filter at every position where it fits in the image.
+convolve_image <- function(image, filter) {
+  size <- nrow(filter)
+  rows <- seq_len(nrow(image) - size + 1)
+  cols <- seq_len(ncol(image) - size + 1)
+  out <- 0
+  for (a in seq_len(size)) {
+    for (b in seq_len(size)) {
+      out <- out + filter[a, b] * image[rows + a - 1, cols + b - 1]
+    }
+  }
+  out
+}
+```
+
+Three filters, chosen by hand:
+
+```{r filters}
+# Left-to-right change, top-to-bottom change, and the average of nine.
+vertical <- matrix(c(-1, 0, 1), nrow = 3, ncol = 3, byrow = TRUE)
+horizontal <- t(vertical)
+blur <- matrix(1 / 9, nrow = 3, ncol = 3)
+vertical
+```
+
+- **Vertical edges**: `vertical` subtracts the three pixels on the left of
+the patch from the three on the right, so $z_{rc}$ is large where the
+image gets brighter (here, higher) from left to right, and negative where
+it gets darker.
+- **Horizontal edges**: `horizontal`, its transpose, does the same from
+top to bottom.
+- **Blur**: `blur` averages the nine pixels.
+
+The tabs show the output of each filter, on the axes of the image above.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r filter-plot}
+#| output: false
+# The three filters applied to the image; output entry (1, 1) is the
+# patch centered on pixel (2, 2).
+z_vertical <- convolve_image(elevation, vertical)
+z_horizontal <- convolve_image(elevation, horizontal)
+z_blur <- convolve_image(elevation, blur)
+stopifnot(identical(dim(z_vertical), dim(elevation) - 2L))
+
+vertical_plot <- map_plot(z_vertical, "Filter output", first = 2)
+horizontal_plot <- map_plot(z_horizontal, "Filter output", first = 2)
+blur_plot <- map_plot(z_blur, "Filter output", first = 2)
+```
+:::
+
+::: {.panel-tabset}
+#### Vertical edges
+```{r vertical-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.3
+vertical_plot
+```
+
+#### Horizontal edges
+```{r horizontal-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.3
+horizontal_plot
+```
+
+#### Blur
+```{r blur-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.3
+blur_plot
+```
+:::
+
+- **Vertical edges**: the output runs from
+`r fmt(min(z_vertical), 0)` to `r fmt(max(z_vertical), 0)`. It is large
+and positive on the left flank, where the ground rises toward the rim from left to right, negative
+just right of the rim where the ground falls into the crater, positive
+again where it climbs out, and near 0 on flat ground.
+- **Horizontal edges**: the same for slopes from top to bottom, so it
+picks out the upper and lower flanks instead.
+- **Blur**: the image, smoothed. The stair steps left by digitizing the
+map are softened.
+
+Each output is a new image of the same scene, a feature with one value
+per position: where the slopes are.
+
+### Shared weights
+
+A convolution is a hidden layer. With an intercept $F_0$ and an activation
+function $g$, a **convolutional layer** computes
+$A_{rc} = g\left(F_0 + z_{rc}\right)$ at every position: one hidden unit per
+position, each connected to the $3 \times 3$ patch under it, all with the
+same `r 3^2 + 1` weights. Using the same weights at every
+position is called **weight sharing**, and it suits images because the same
+pattern, such as an edge, can occur at any position.
+
+```{r parameter-count}
+#| include: false
+# Pixels, filters, and the weights of each kind of layer.
+n_rows <- nrow(elevation)
+n_cols <- ncol(elevation)
+n_pixels <- n_rows * n_cols
+n_filters <- 3
+dense_weights <- n_filters * (n_pixels + 1)
+conv_weights <- n_filters * (3^2 + 1)
+positions <- (n_rows - 2) * (n_cols - 2)
+
+# Rows and columns of a 2 x 2 max pooling of the filter outputs.
+pooled_rows <- floor((n_rows - 2) / 2)
+pooled_cols <- floor((n_cols - 2) / 2)
+
+# A fully connected layer with as many hidden units as the convolutional
+# layer has activations.
+conv_units <- n_filters * positions
+dense_equal_weights <- conv_units * (n_pixels + 1)
+```
+
+The parameter count shows what sharing saves. On an image with $R$ rows
+and $C$ columns, a fully connected hidden layer with $K$ units, as in the
+previous lectures, has $p = RC$ inputs and $K(RC + 1)$ weights; a
+convolutional layer with $K$ filters of size $3 \times 3$ has
+$K\left(3^2 + 1\right)$, whatever the size of the image. For the volcano
+image, $R = `r n_rows`$ and $C = `r n_cols`$, and with $K = `r n_filters`$:
+
+$$
+K(RC + 1) = `r n_filters`\,(`r big_math(n_pixels)` + 1) =
+`r big_math(dense_weights)`
+\qquad \text{against} \qquad
+K\left(3^2 + 1\right) = `r conv_weights`.
+$$
+
+The comparison understates the saving. The convolutional layer produces
+`r big(positions)` activations per filter, one per position,
+`r big(conv_units)` in all. A fully connected layer with that many hidden
+units would have `r big(dense_equal_weights)` weights; the convolutional
+layer has `r conv_weights`. A color image has three numbers per pixel,
+and its filters are $3 \times 3 \times 3$, one $3 \times 3$ slice per
+color.
+
+### Pooling
+
+A **pooling** layer summarizes each small block of an image by one
+number. **Max pooling** over $2 \times 2$ blocks keeps the largest of four
+activations. With the activations $A_{rc}$ of a convolutional layer, at
+rows and columns from 2, the pooled values are
+
+$$
+P_{rc} = \max\left(A_{2r,\,2c},\ A_{2r,\,2c+1},\ A_{2r+1,\,2c},\
+A_{2r+1,\,2c+1}\right),
+\qquad r = 1, \ldots, \left\lfloor\frac{R - 2}{2}\right\rfloor,
+\quad c = 1, \ldots, \left\lfloor\frac{C - 2}{2}\right\rfloor,
+$$
+
+where $P_{rc}$ is the pooled value of block $(r, c)$, drawn at the center of
+its four activations; for the volcano image $r$ runs to `r pooled_rows` and
+$c$ to `r pooled_cols`. It has no weights. The pooled image has a quarter as
+many values, and it records whether a feature is present near a position
+while forgetting exactly where, so that a shift of a pixel or two changes it
+little. In R:
+
+```{r pooling}
+# The largest value in each size-by-size block of the image.
+max_pool <- function(image, size = 2) {
+  rows <- seq(1, nrow(image) - size + 1, by = size)
+  cols <- seq(1, ncol(image) - size + 1, by = size)
+  out <- image[rows, cols]
+  for (a in seq_len(size)) {
+    for (b in seq_len(size)) {
+      out <- pmax(out, image[rows + a - 1, cols + b - 1])
+    }
+  }
+  out
+}
+```
+
+The tabs follow the vertical-edge filter through a convolutional layer
+with intercept $F_0 = 0$ and the ReLU activation $g(z) = (z)_+$ of the
+first lecture, then through max pooling, and then through a second
+convolutional layer.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r layer-plot}
+#| output: false
+# First layer: the vertical-edge filter and its negative, through the
+# ReLU, give the rising and the falling slopes.
+relu <- function(z) {
+  pmax(z, 0)
+}
+rising <- relu(convolve_image(elevation, vertical))
+falling <- relu(convolve_image(elevation, -vertical))
+
+# Max pooling over 2 x 2 blocks.
+rising_pooled <- max_pool(rising)
+falling_pooled <- max_pool(falling)
+
+# Second layer: one filter per pooled map, rising slopes in the left
+# column and falling slopes in the right column, summed, then the ReLU.
+left_column <- matrix(c(1, 0, 0), nrow = 3, ncol = 3, byrow = TRUE)
+right_column <- matrix(c(0, 0, 1), nrow = 3, ncol = 3, byrow = TRUE)
+from_rising <- convolve_image(rising_pooled, left_column)
+from_falling <- convolve_image(falling_pooled, right_column)
+ridges <- relu(from_rising + from_falling)
+
+# Pixels covered by one second-layer activation: 3 for the first layer,
+# one more for pooling, then 2 more per step of the second filter, whose
+# steps are 2 pixels apart.
+reach_first <- 3
+reach_pooled <- reach_first + 1
+reach_second <- reach_pooled + (3 - 1) * 2
+
+# The strongest ridge activation, in pixel coordinates (centers: pooled
+# entry r at pixel 2r + 0.5, second-layer entry r at pixel 2r + 2.5).
+ridge_cells <- which(ridges == max(ridges), arr.ind = TRUE)
+ridge_max <- ridge_cells[1, ]
+ridge_col <- 2 * ridge_max[["col"]] + 2.5
+stopifnot(between(ridge_col, 15, 25))
+
+activation_plot <- map_plot(rising, "Activation", first = 2)
+pooled_plot <- map_plot(rising_pooled, "Pooled activation",
+                        first = 2.5, step = 2)
+stopifnot(all(dim(rising_pooled) == c(pooled_rows, pooled_cols)))
+ridge_plot <- map_plot(ridges, "Second-layer activation",
+                       first = 4.5, step = 2)
+```
+:::
+
+::: {.panel-tabset}
+#### Activation
+```{r activation-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.3
+activation_plot
+```
+
+#### Pooling
+```{r pooled-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.3
+pooled_plot
+```
+
+#### Second layer
+```{r ridge-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.3
+ridge_plot
+```
+:::
+
+- **Activation**: the ReLU sets the negative outputs of the vertical-edge
+filter to 0, leaving only the slopes that rise from left to right. The
+same filter with its signs flipped gives a second map, of the slopes that
+fall (not shown).
+- **Pooling**: each $2 \times 2$ block becomes one tile, a
+`r nrow(rising_pooled)` by `r ncol(rising_pooled)` image; the rising
+slopes are still there, at half the resolution.
+- **Second layer**: a filter applied to the two pooled maps at once, with
+weights on the rising map's left column and the falling map's right
+column. It is large where the ground rises and then falls, from left to
+right: a ridge running up and down the image. The strongest response is
+near column `r round(ridge_col)`, on the crater's left rim.
+
+### Stacked layers
+
+The second layer's filter never sees the elevations, only the first layer's
+slope features: it builds a feature (ridge) out of features (rising, falling
+slope). Each of its activations depends on a block of
+$`r reach_second` \times `r reach_second`$ pixels, against
+$`r reach_first` \times `r reach_first`$ for the first layer, because of the
+pooling between them: one pooled value depends on `r reach_pooled` pixels
+in each direction, neighboring pooled values are 2 pixels apart, and the
+second filter's $3 \times 3$ patch adds $2 \times 2$ pixels to that reach.
+A **convolutional neural network** stacks many such layers, convolution,
+activation, and pooling, so that later layers respond to larger and more
+complex patterns built from the simpler ones below them, and ends with one
+or more fully connected layers and an output layer, as in the previous
+lectures.
+
+### Learned filters
+
+The filters above were chosen by hand, to show what a filter does. In a
+convolutional network the filter weights $F_{ab}$ are parameters,
+estimated like every other weight, by minimizing the loss with
+backpropagation and mini-batch gradient descent. Nothing here was trained.
+A standard task is classifying photographs: given the pixels of a
+photograph, the probability of each of $M$ classes (a dog, a cat, a
+truck, ...), with the softmax output of the previous lecture and the log
+loss. The network then learns whatever filters help that task; the
+filters learned in the first layer often look like edge detectors not
+unlike `vertical` and `horizontal`.
+
+## Sequences
+
+### Sequence data
+
+`datasets::ChickWeight` records the weights, in grams, of chicks in an
+experiment on the effect of diet on early growth (Crowder and Hand, 1990):
+each chick was weighed at birth, every second day until day 20, and on
+day 21. Each chick's weights form a sequence. The figure draws one line
+per chick.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r chicks-plot}
+#| output: false
+# One row per weighing, and the number of weighings of each chick.
+chicks <- as_tibble(as.data.frame(datasets::ChickWeight)) |>
+  mutate(chick = as.character(Chick))
+chick_lengths <- count(chicks, chick, name = "weighings")
+full_length <- max(chick_lengths$weighings)
+chicks <- chicks |>
+  left_join(chick_lengths, by = "chick") |>
+  mutate(sequence = if_else(weighings == full_length,
+                            "Weighed every time",
+                            "Stopped early"),
+         sequence = factor(sequence, levels = c("Weighed every time",
+                                                "Stopped early")))
+n_chicks <- nrow(chick_lengths)
+n_full <- sum(chick_lengths$weighings == full_length)
+short_range <- range(chick_lengths$weighings[
+  chick_lengths$weighings < full_length])
+
+chicks_plot <- ggplot(chicks, aes(x = Time, y = weight, group = chick,
+                                  color = sequence,
+                                  linewidth = sequence)) +
+  geom_line(data = filter(chicks, sequence == "Weighed every time")) +
+  geom_line(data = filter(chicks, sequence == "Stopped early")) +
+  geom_point(data = filter(chicks, sequence == "Stopped early"),
+             size = 1.5, show.legend = FALSE) +
+  scale_color_manual(values = c("grey70", "black")) +
+  scale_linewidth_manual(values = c(0.4, 0.9)) +
+  scale_x_continuous(breaks = seq(0, 21, by = 7),
+                     minor_breaks = seq(3.5, 17.5, by = 7)) +
+  scale_y_continuous(breaks = seq(0, 400, by = 100),
+                     minor_breaks = seq(50, 350, by = 100)) +
+  coord_cartesian(xlim = c(0, 21.5), ylim = c(0, 400), expand = FALSE) +
+  labs(x = "Days since birth", y = "Weight (g)", color = NULL,
+       linewidth = NULL) +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.03, 0.97),
+        legend.justification = c(0, 1))
+```
+:::
+
+```{r chicks-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+chicks_plot
+```
+
+Of the `r n_chicks` chicks, `r n_full` were weighed all `r full_length`
+times; the other `r n_chicks - n_full` (black, with points) stopped
+early, after `r short_range[1]` to `r short_range[2]` weighings. The order
+of the weighings matters: a chick's weight on day 2 and on day 20 mean
+different things, and the curve's shape, how fast a chick grows and when,
+is the information a model would use, say, to tell the diets apart.
+
+Text, audio, and time series are sequences too: a sentence is a sequence
+of words, a recording a sequence of sound pressures sampled thousands of
+times a second, and a series of prices a sequence of numbers in time.
+
+### Fixed-length inputs
+
+A fully connected network has a fixed number $p$ of inputs, and input $j$
+has one fixed meaning, with its own weights $w_{kj}$. A sequence breaks
+both:
+
+- **Variable length.** A chick weighed `r short_range[1]` times and one
+weighed `r full_length` times do not give the same number of inputs, and
+sentences run from a few words to dozens. Padding the short ones with
+zeros or cutting the long ones are workarounds.
+- **Order.** The same pattern (a growth spurt, a phrase) can occur at any
+point in the sequence, and a fully connected network has to learn it
+separately at every position, with separate weights, as it would an edge
+at every position of an image.
+
+### Recurrent networks
+
+A **recurrent neural network** reads the sequence one element at a time
+and carries a vector of activations forward from each step to the next:
+
+$$
+A_t = g\left(w_0 + \mathbf{W}x_t + \mathbf{U}A_{t-1}\right),
+\qquad t = 1, \ldots, T,
+$$
+
+where
+
+- $x_t$ is the element of the sequence at step $t$ (a weight, a word
+coded as numbers) and $T$ the length of the sequence,
+- $A_t$ is the vector of $K$ hidden activations after step $t$, a summary
+of the sequence so far, with $A_0 = 0$,
+- $w_0$ is the vector of $K$ intercepts, and $\mathbf{W}$ and
+$\mathbf{U}$ are the weights that act on the current element and on the
+previous activations ($\mathbf{W}$ here excludes the intercepts, unlike
+the matrix of the second lecture), and
+- $g$ is the activation function, applied to each entry.
+
+The same weights are used at every step, as a convolution uses the same
+filter at every position, so the network handles a sequence of any length
+with a fixed number of weights. The output layer acts on the last
+activations $A_T$, for one prediction per sequence (which diet), or on
+every $A_t$, for a prediction at every step (the next word). The gradient
+is computed by backpropagation through the steps, unrolled into one long
+network. Information from early steps must survive many multiplications
+by $\mathbf{U}$ and by the slopes $g'$ to reach the end, the vanishing
+gradients of the previous lecture, and in plain recurrent networks it
+tends to fade over long sequences.
+
+### Attention
+
+**Attention** takes a different route: instead of passing a summary
+forward one step at a time, each position of the sequence computes a
+weighted average of all the positions, with weights computed from the
+positions themselves, so that any element can draw directly on any other,
+however far apart. It is the building block of the transformer, the
+network behind large language models, and the next lecture's subject.
+
+## Representation learning
+
+### Learned features
+
+The figure shows the training cells and the three hidden units of the
+network with $K = 3$ hidden units from the table above, each shading
+the cells' input space from white ($A_k = 0$) to grey ($A_k = 1$).
+
+::: {.callout-note collapse="true"}
+### Code
+```{r hidden-plot}
+#| output: false
+# The K = 3 network without weight decay.
+fit_3 <- k3$fit[[1]]
+hidden_weights <- function(fit) {
+  K <- fit$n[2]
+  p <- fit$n[1]
+  matrix(fit$wts[seq_len(K * (p + 1))], nrow = K, byrow = TRUE)
+}
+
+# A grid evenly spaced in the logs, and each unit's activation on it.
+x_limits <- log10(c(55, 7500))
+y_limits <- log10(c(0.7, 6e5))
+grid <- expand_grid(
+  log_volume = seq(x_limits[1], x_limits[2], length.out = 150),
+  log_intensity = seq(y_limits[1], y_limits[2], length.out = 150)
+) |>
+  mutate(volume = 10^log_volume,
+         intensity = 10^log_intensity) |>
+  add_x()
+A_grid <- plogis(cbind(1, grid$x1, grid$x2) %*% t(hidden_weights(fit_3)))
+unit_names <- paste("Hidden unit", 1:3)
+grid_units <- map_dfr(1:3, function(k) {
+  mutate(grid, unit = unit_names[k], A = A_grid[, k])
+})
+train_units <- map_dfr(1:3, function(k) {
+  mutate(train, unit = unit_names[k])
+})
+
+# Axes in the logs, labeled in the original units, as in the previous
+# lectures.
+volume_breaks <- c(100, 1000)
+intensity_breaks <- 10^(0:5)
+hidden_plot <- ggplot(mapping = aes(x = log10(volume),
+                                    y = log10(intensity))) +
+  geom_raster(data = grid_units,
+              aes(x = log_volume, y = log_intensity, fill = A),
+              alpha = 0.6) +
+  geom_point(data = train_units, aes(color = class, shape = class),
+             size = 0.7, alpha = 0.8) +
+  facet_wrap(~ unit) +
+  scale_fill_gradient(low = "white", high = "grey40",
+                      limits = c(0, 1), guide = "none") +
+  scale_color_manual(values = class_colors) +
+  scale_shape_manual(values = class_shapes) +
+  scale_x_continuous(breaks = log10(volume_breaks),
+                     minor_breaks = seq(1.5, 3.5, by = 1),
+                     labels = scales::label_comma()(volume_breaks)) +
+  scale_y_continuous(breaks = log10(intensity_breaks),
+                     minor_breaks = seq(0.5, 5.5, by = 1),
+                     labels = scales::label_comma()(intensity_breaks)) +
+  coord_fixed(ratio = s_train[["volume"]] / s_train[["intensity"]],
+              xlim = x_limits, ylim = y_limits, expand = FALSE) +
+  labs(x = "Ellipsoid volume (log scale)",
+       y = "Channel 2 total intensity (log scale)",
+       color = "Class", shape = "Class") +
+  theme(legend.position = "bottom")
+```
+:::
+
+```{r hidden-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+hidden_plot
+```
+
+Each hidden unit is a smooth step across a line in the inputs: in the
+first lecture's words, a feature the network built. Together the three
+activations $(A_1, A_2, A_3)$ are a new representation of each cell, and
+given them the output is a logistic regression. The first lecture showed
+this: `glm()` on the three fitted activations returns the network's output
+estimates.
+
+In a deep network every hidden layer is a representation of the input,
+each built from the one below, as the volcano's ridge map was built from
+its slope maps. **Representation learning** is the view that the main
+thing a deep network does is learn these representations, with the output
+layer, often a logistic regression or its softmax extension, a simple
+model on top of them.
+
+### Transfer learning
+
+A representation learned for one task is often useful for another. A
+network trained to classify a very large set of photographs has learned
+filters for edges, textures, and shapes that are useful for many other
+image tasks.
+**Transfer learning** reuses such a network on a new, smaller task:
+
+1. Take the trained network and remove its output layer.
+2. Pass each observation of the new task through it, and keep the
+activations of its last hidden layer as features.
+3. Fit a simple model to those features, such as a logistic regression,
+perhaps with a ridge penalty. Optionally, continue training some of the
+network's weights on the new data, with a small learning rate
+(**fine-tuning**).
+
+The new task often needs far fewer observations than training the whole
+network would, when only the last step is estimated from them. The cells
+are an example of where this could apply: the study's measurements, such
+as `volume` and `intensity`, are imaging measurements, features computed
+from images of the cells. With the images themselves, which
+`modeldata::cells` does not include, the activations of a network
+pretrained on photographs could be used as features instead.
+
+### Connections
+
+Every way the course has built features ends in a simple model on top of
+features; the ways differ in where the features come from, and in
+whether they are found before the model is fit (feature engineering,
+principal components, kernels, transfer learning) or together with it,
+using the response (trees, neural networks).
+
+::: {.callout-note collapse="true"}
+### Code
+```{r connections-table}
+#| output: false
+connections <- tribble(
+  ~method, ~features, ~source,
+  "Feature engineering",
+  "Basis functions: logarithms, powers, products, bins",
+  "Chosen by hand",
+  "Principal components regression",
+  "Scores on the first few principal components",
+  "Learned from the explanatory variables alone, without the response",
+  "Support vector machine with a kernel",
+  "An enlarged set of features, never written down",
+  "Fixed by the kernel and its tuning parameters",
+  "Trees",
+  "Indicators of rectangular regions",
+  "Learned from the data, one greedy split at a time",
+  "Neural network",
+  "Activations of the hidden units",
+  "Learned from the data, with the output weights",
+  "Transfer learning",
+  "Activations of a pretrained network's last hidden layer",
+  "Learned on another, larger task"
+)
+connections_kable <- knitr::kable(
+  connections,
+  col.names = c("Method", "Features", "Where the features come from")
+)
+```
+:::
+
+```{r connections-display}
+#| echo: false
+connections_kable
+```
+
+Transfer learning is closest to principal components regression: both
+learn a representation in one step, without the response of the task at
+hand, and then fit a linear model on it. The difference is the source of
+the representation, the variation of the explanatory variables for
+principal components and a different, labeled task for a pretrained
+network. A kernel, like a deep network, gives features that are never
+listed one by one; unlike a network's, they are fixed before the fit.
+
+## Practical issues
+
+### Overfitting
+
+The figure shows the training and test error rates of the networks fit at
+the start of this lecture, with $K = `r sizes[1]`$, `r sizes[2]`,
+`r sizes[3]`, and `r sizes[4]` hidden units, without and with weight
+decay.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r overfit-plot}
+#| output: false
+# Training and test error rates by K, one panel per weight decay.
+overfit <- sweep_fits |>
+  select(decay, K, train_error, test_error) |>
+  pivot_longer(c(train_error, test_error), names_to = "cells",
+               values_to = "error") |>
+  mutate(cells = factor(cells, levels = c("train_error", "test_error"),
+                        labels = c("Training cells", "Test cells")),
+         panel = if_else(decay == 0, "No weight decay",
+                         paste("Weight decay", decay)),
+         K = factor(K, levels = sizes))
+
+overfit_plot <- ggplot(overfit, aes(x = K, y = error, group = cells,
+                                    color = cells, shape = cells,
+                                    linetype = cells)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  facet_wrap(~ panel) +
+  scale_color_manual(values = c("#0072B2", "#D55E00")) +
+  scale_linetype_manual(values = c("solid", "dashed")) +
+  scale_y_continuous(breaks = seq(0.15, 0.30, by = 0.05),
+                     minor_breaks = seq(0.125, 0.325, by = 0.05),
+                     labels = scales::label_percent()) +
+  coord_cartesian(ylim = c(0.15, 0.30)) +
+  labs(x = "Number of hidden units K", y = "Error rate", color = NULL,
+       shape = NULL, linetype = NULL) +
+  theme(legend.position = "bottom")
+
+# Error rates with weight decay; without it, the test error rate is
+# smallest at K = 3.
+decay_train <- filter(sweep_fits, decay == 0.01)$train_error
+decay_test <- filter(sweep_fits, decay == 0.01)$test_error
+no_decay_test <- filter(sweep_fits, decay == 0)$test_error
+stopifnot(all(overfit$error > 0.15), all(overfit$error < 0.30),
+          sizes[which.min(no_decay_test)] == 3)
+```
+:::
+
+```{r overfit-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+overfit_plot
+```
+
+Without weight decay, the training error rate falls as $K$ grows, to
+`r pct(k30$train_error)` with $K = `r sizes[4]`$, while the test error
+rate is lowest at $K = 3$ and rises to `r pct(k30$test_error)`: the
+bias-variance tradeoff of every flexible method in the course. With
+weight decay the training error rate falls only from
+`r pct(decay_train[1])` to `r pct(decay_train[4])`, and the test error
+rate stays between `r pct(min(decay_test))` and `r pct(max(decay_test))`
+for every $K$. Deep networks often have more weights than training
+observations, so the same two tools, regularization to control
+flexibility and held-out data to measure it, are part of every fit.
+
+### Regularization
+
+The regularizers used in deep learning are the ones the course already
+has, and a few more:
+
+- **Weight decay** is the ridge penalty $\lambda\sum_m\theta_m^2$ on all
+the weights, as in the second lecture and the figure above.
+- **Early stopping** ends gradient descent where the loss on validation
+data is smallest, before the network has fit the noise in the training
+data (the second lecture's figure of training and test log loss against
+the number of steps).
+- **Dropout** sets each hidden unit's activation to 0 with some
+probability, a different random set of units at each step of mini-batch
+gradient descent, so that no unit can depend on any other being present;
+the result behaves like an average of many smaller networks, as a random
+forest averages many trees.
+- **Data augmentation** enlarges the training data with transformed
+copies of each observation that keep its label: a photograph of a dog
+flipped left to right, shifted a few pixels, or slightly brightened is
+still a photograph of a dog. The network then cannot fit details that the
+transformations change. It is a way to tell the network what should not
+matter, much as pooling does.
+
+### Tuning
+
+A deep network has many tuning parameters: the number of layers, the
+units or filters in each, the filter size, the learning rate, the batch
+size, the number of epochs, the weight decay, and the dropout
+probability. They are chosen as the course chooses any tuning parameter,
+by the error on data not used for the fit, never on the test data. With
+fits that take hours, 10-fold cross-validation is often too expensive,
+and the validation set approach, a single split of the training data
+into training and validation data, is used instead.
+
+### Computation
+
+```{r operations}
+#| include: false
+# Multiplications in one 3 x 3 filter applied to the volcano image.
+multiplications <- positions * 3^2
+```
+
+The convolution of the volcano image with one $3 \times 3$ filter is
+`r big(positions)` positions times `r 3^2` multiplications,
+`r big(multiplications)` multiplications, each independent of the others.
+Fitting a deep network repeats operations like these, and the matrix
+products of the second lecture's backpropagation, an enormous number of
+times. A graphics processing unit (GPU), designed to compute the colors of
+millions of pixels at once, does thousands of such independent arithmetic
+operations at the same time, rather than one after another as an ordinary
+processor core largely does. Fitting on GPUs and similar hardware is a large
+part of what made today's large networks practical to train.
+
+### Interpretability
+
+The hidden units of a small network can be read, as the figure of the
+three hidden units above shows, and the first layer's filters of a
+convolutional network can be drawn as images, as the volcano's filters
+were. Beyond the first layer or two, with thousands of units, each a
+function of all the units below it, there is no such reading, and a deep
+network is mostly judged by what it predicts. Model-agnostic tools still
+apply: the **permutation importance** of the random forests lecture,
+the increase in error when one input is shuffled, can be computed for any
+fitted model, a network included.
+
+### Simpler methods
+
+Deep learning's advantage is largest where the raw inputs are many and
+individually meaningless, such as pixels, sound samples, and words, and
+the training data are large. On **tabular data**, a data frame of
+measurements each of which already means something, like the cells'
+`r ncol(modeldata::cells) - 2` measurements, there are fewer features
+left to learn, and tree ensembles (random forests, boosting) and penalized
+regression are often as accurate as a network, with less tuning and
+computation. In the previous lecture's comparison on all of the cells'
+measurements, the networks were not clearly better than the methods the
+course already had. With few training observations, too, a network's extra
+flexibility mostly adds variance. A simpler model that predicts as well is
+easier to fit, to tune, and to explain.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+The course covered the ideas that deep learning rests on, not the
+techniques that make large networks train well in practice. The techniques
+left out include several named in the *Beyond this course* callouts of the
+previous lectures: **batch normalization**, which standardizes each hidden
+layer's linear combinations within every mini-batch, as these notes
+standardized the inputs before fitting; optimizers that adapt the gradient
+descent step, such as **momentum** and **Adam**; **residual networks**, in
+which each block of layers adds its input to its output, which makes very
+deep networks trainable; recurrent networks with gates that control what
+is kept from step to step, the **long short-term memory** (LSTM) network;
+and the software in which deep networks are built, such as the `torch`
+package for R and its Python counterpart PyTorch. *Deep Learning*
+(Goodfellow, Bengio, and Courville, 2016) covers all of these; ISLR2
+Chapter 10 and *Computer Age Statistical Inference* (Efron and Hastie),
+Chapter 18, are shorter introductions.
+:::
+
+## Conclusion
+
+Deep learning extends the networks of the previous lectures in three
+ways: depth, many hidden layers, each building features from the features
+below it; scale, in the number of inputs, observations, and weights, made
+feasible by mini-batch gradient descent, backpropagation, and parallel
+hardware; and learned representations, in which the hidden layers learn
+from raw inputs the features that earlier in the course were built by
+hand.
+
+Architectures are built to fit the structure of the data. A convolutional
+layer applies one small filter at every position of an image, so that it
+has a handful of shared weights rather than one weight per pixel per
+unit; pooling summarizes neighborhoods; and stacking layers builds
+features of features over larger and larger regions. Sequences have
+variable length and an order that matters, which a fully connected network
+cannot handle; a recurrent network reuses the same weights at every step,
+carrying a summary of the sequence forward, and attention lets every
+position draw directly on every other.
+
+The hidden layers of a trained network are a representation of its inputs
+that can be reused, through transfer learning, as the features of a new
+task, the same two-step pattern as principal components regression. The
+course's lessons carry over intact: flexible models overfit, weight decay
+is the ridge penalty applied to a network's weights, early stopping,
+dropout, and data augmentation are further regularizers, tuning parameters
+are chosen on held-out data, and on tabular data a simpler method often
+predicts as well.
+
+The next lecture, large language models, follows the attention idea to
+the transformer and to the networks that generate text, one word at a
+time.

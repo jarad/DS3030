@@ -1,0 +1,750 @@
+---
+title: "Large Language Models"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.square-tabs img { max-height: 460px; }
+        .reveal .panel-tabset .tab-content.tall-tabs img { max-height: 560px; }
+        .reveal .panel-tabset .tab-content.mid-tabs img { max-height: 520px; }
+        .reveal .panel-tabset .tab-content.fig-tabs img { max-height: 540px; }
+        .reveal .panel-tabset .tab-content.wide-tabs img { max-height: 500px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal .columns .panel-tabset .tab-content img { max-width: 100%; height: auto; max-height: 400px; }
+        .reveal .columns pre { margin: 0; }
+        .reveal .columns pre code { max-height: none; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-small pre { font-size: 0.42em; }
+        .reveal .code-med pre { font-size: 0.5em; }
+        .reveal .code-small pre code, .reveal .code-med pre code { max-height: none !important; }
+        .reveal .code-wrap pre, .reveal .code-wrap pre code { white-space: pre-wrap; }
+        .reveal .auto-table table { width: auto; margin: 0 auto; }
+        .reveal .auto-table table col { width: auto !important; }
+        .reveal .auto-table th:first-child, .reveal .auto-table td:first-child { white-space: nowrap; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 14-language-models/10-large-language-models.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column style="width: 50%; font-size: 0.8em"}
+- Austen novels
+- Next-token prediction
+  - Classes
+  - Log loss
+  - Tokens
+- Bigram model
+  - Counts
+  - Generation
+  - Held-out log loss
+  - Shrinkage
+  - Longer contexts
+  - Test results
+:::
+::: {.column style="width: 50%; font-size: 0.8em"}
+- Embeddings
+  - Word vectors
+  - Network form
+- Attention
+  - Weighted averages
+  - Transformer
+- Training scale
+  - Pretraining
+  - Instruction tuning
+- Limits
+  - Plausible text
+  - Memorization
+  - Leakage
+  - Calibration
+  - Responsible use
+:::
+:::
+
+::: {style="font-size: 0.6em"}
+An overview: not on the final exam
+:::
+
+::: notes
+Distilled from the chapter's five learning objectives: a language model as a classifier whose classes are the tokens of a vocabulary, predicting the next token with a softmax and trained by minimizing the log loss; its evaluation on held-out text by log loss and perplexity, with shrinkage for counts of word sequences and overfitting as the context grows; embeddings as learned features and attention as a softmax-weighted average, related to features, principal components, and kernels; how a large language model is pretrained and then adapted to follow instructions; and its limits (plausible but false text, memorization, leakage, calibration), each explained from the training objective and the held-out discipline of the course. The agenda is in the order of the deck, which follows the chapter, and names the parts and their main subsections; three core subsections, Novels and Split (the data) and Long-range context (the motivation for attention), have no agenda line of their own. Three of the five optional slides sit in subsections that keep a core slide (Tokens, Counts, Longer contexts) and two sit beside core subsections (Attention weights beside Weighted averages and Transformer, Training text beside Calibration and Responsible use), so no agenda line is skipped when one is dropped. The chapter's Beyond this course callout and its collapsed Code callouts are not in the deck.
+
+This is the fifth of five lectures on neural networks, the second of two that are not examined, and the last lecture of the course: nothing in this lecture or the previous one is on the final exam, and a review follows. The lecture explains how a large language model is built and trained in terms of what the course has taught, and where its limits come from. A language model is a classifier whose classes are the possible next words, with probabilities from a softmax, trained by minimizing the log loss, and every idea is built on a small model fit in R to the novels of Jane Austen. The mathematics stays light.
+
+Timing: one 50-minute period on Wed 2026-12-09. The core slides, the agenda and 30 content slides, come to 41.0 minutes, which leaves 9 minutes for questions and for a lecture that is not examined. The five optional slides add 6.5 minutes, 47.5 in all, so with every optional slide the period still has 2.5 minutes left. They are in the drop order, the first to drop first: Tokens: subwords (1 minute), Counts: code (1), Training text (1), Attention weights (2) and Longer contexts: table (1.5). Teach the core in the order of the deck and add the optional slides only if the room wants them; each affected core slide's notes say what to say if the optional slide is dropped. The slides of the three middle parts (Bigram model, Embeddings, Attention) carry the lecture, and if time runs short before the end, the Limits part is the one to keep. There is no next lecture: the final review follows.
+:::
+
+# Austen novels
+
+::: notes
+Question: how well can the next word of a novel be predicted from the words before it? The data are the text of Jane Austen's six completed novels, one row per line of the printed text. The observations are words, each in its place in a novel.
+:::
+
+## Novels
+
+```r
+# The six novels, one row per line of text.
+novels <- austen_books()
+count(novels, book)
+```
+
+```
+# A tibble: 6 x 2
+  book                    n
+  <fct>               <int>
+1 Sense & Sensibility 12624
+2 Pride & Prejudice   13030
+3 Mansfield Park      15349
+4 Emma                16235
+5 Northanger Abbey     7856
+6 Persuasion           8328
+```
+
+::: notes
+janeaustenr::austen_books() holds the text of Jane Austen's six completed novels, one row per line of the printed text, with the novel in the column book; the printout counts the lines of each. Persuasion opens with the passage whose first eight words are the Classes table and which returns in the Attention part. The response is the next word, and the explanatory variables are the words before it; the next part makes that precise.
+:::
+
+## Split
+
+```r
+# Each novel goes whole to one role.
+train_books <- c("Sense & Sensibility", "Pride & Prejudice",
+                 "Mansfield Park", "Emma")
+validation_book <- "Northanger Abbey"
+test_book <- "Persuasion"
+```
+
+::: notes
+Each novel goes whole to one role. The training novels are Sense and Sensibility, Pride and Prejudice, Mansfield Park and Emma; the validation novel, used to choose tuning parameters and to study the fitted models, is Northanger Abbey; the test novel, Persuasion, is scored once, in the test results table; no model is fit or tuned on it, and its text also supplies the example passage. This is the course's training, validation and test data, with whole novels in place of random rows.
+:::
+
+# Next-token prediction
+
+::: notes
+This part turns text into a classification problem: the classes, the probabilities a model gives them, the log loss that judges them, and the vocabulary that fixes the classes.
+:::
+
+## Classes
+
+::: {.auto-table}
+|  t|Previous words                        |Next word (class) |
+|--:|:-------------------------------------|:-----------------|
+|  1|(start)                               |sir               |
+|  2|sir                                   |walter            |
+|  3|sir walter                            |elliot            |
+|  4|sir walter elliot                     |of                |
+|  5|sir walter elliot of                  |kellynch          |
+|  6|sir walter elliot of kellynch         |hall              |
+|  7|sir walter elliot of kellynch hall    |in                |
+|  8|sir walter elliot of kellynch hall in |somersetshire     |
+:::
+
+::: notes
+A text is turned into words by lowercasing it, dropping apostrophes, and splitting it at every character that is not a letter (the tokenize() function of the chapter). Each row is one observation of a classification problem. The response is the next word, a categorical variable whose classes are the words of a fixed list, the vocabulary; the explanatory variables are the words before it, its context. The table is the first eight words of Persuasion.
+:::
+
+## Classes: model
+
+::: {style="font-size: 0.8em"}
+$$
+\Pr(Y_t = m \mid y_1, \ldots, y_{t-1}), \qquad m = 1, \ldots, M,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $Y_t$ — word at position $t$, a random variable; $y_t$ its observed value
+- $y_1, \ldots, y_{t-1}$ — the words before it, the context
+- $M$ — number of classes, the words of the vocabulary
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+$$
+p_m = e^{f_m}/\sum_{m'=1}^M e^{f_{m'}}
+$$
+:::
+
+::: {style="font-size: 0.7em"}
+$f_m$ — score of the output unit for word $m$: the softmax of the multilayer networks lecture
+:::
+:::
+
+::: notes
+With the words of the vocabulary numbered m = 1, ..., M, a language model estimates the probability that the word at position t is word m, given the words before it. Y_t is the word at position t, a random variable, and y_t its observed value; the y_1 to y_{t-1} are the context; M is the number of classes, as in the multilayer networks lecture. A neural network gives these probabilities with that lecture's softmax: one output unit per word, with score f_m, and p_m equal to e to the f_m over the sum of e to the f_m'.
+:::
+
+## Log loss
+
+::: {style="font-size: 0.8em"}
+$$
+\text{Log loss} = -\frac{1}{T}\sum_{t=1}^T
+\log\widehat p\left(y_t \mid y_1, \ldots, y_{t-1}\right),
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $T$ — number of words scored (in this lecture, every word from the fourth on, so that each has a full context)
+- $\widehat p(y_t \mid y_1, \ldots, y_{t-1})$ — estimated probability of the word that came next, $y_t$, given the words before it
+:::
+
+::: notes
+A model is judged by the probability it gave to the word that actually came next. Over the T words of a text that are scored, the log loss is the average of minus the log of those probabilities; T is every word from the fourth on in this lecture, so that each has a full context. This is the log loss of the classification lecture with the words as the observations and the vocabulary as the classes. Minimizing it over the training text is maximum likelihood, as in logistic regression and in fitting a neural network, and a large language model is trained by minimizing it.
+:::
+
+## Tokens
+
+```r
+# Words of every novel, then the vocabulary from the training novels only.
+words <- novels |>
+  group_by(book) |>
+  summarise(words = list(tokenize(text)))
+book_words <- set_names(words$words, words$book)
+train_words <- unlist(book_words[train_books])
+
+n_vocab <- 2000
+word_counts <- sort(table(train_words), decreasing = TRUE)
+vocab <- c(names(word_counts)[seq_len(n_vocab)], "UNK")
+```
+
+::: notes
+A model can only predict a class it has, so the vocabulary is fixed before fitting: the most frequent words of the training novels plus one class, UNK (unknown), that stands for every other word. The training novels have 563,503 words, of 12,212 distinct ones. The vocabulary keeps the 2,000 most frequent, so M = 2,001 with UNK. In the test novel, 11.8% of the words become UNK. The units a language model predicts are called tokens. The chunk uses the tokenize() function described on the previous slides' notes; it prints nothing. If Tokens: subwords is dropped, say: large language models use subword tokens, frequent words and frequent pieces of words learned from the training text, so that a rare word is spelled from pieces and no word is unknown; the rest of this lecture uses words.
+:::
+
+## Tokens: subwords
+
+::: {.auto-table style="font-size: 0.75em"}
+|Word          |Pieces                    |
+|:-------------|:-------------------------|
+|walter        |wa + lt + er              |
+|elliot        |ell + io + t              |
+|kellynch      |ke + lly + nc + h         |
+|somersetshire |some + rse + ts + hi + re |
+|baronetage    |ba + ro + ne + ta + ge    |
+|occupation    |o + c + cu + pa + tion    |
+|faculties     |fa + cu + lt + ie + s     |
+|roused        |ro + used                 |
+|contemplating |con + te + mp + la + ting |
+|limited       |li + mi + ted             |
+|remnant       |re + m + na + nt          |
+|earliest      |ear + li + est            |
+|patents       |pa + ten + ts             |
+:::
+
+::: notes
+These are the words of the passage that became UNK. A toy version of subword tokens splits a word greedily into the vocabulary's words, frequent strings of two to four letters, and single letters, and so every word has a spelling in a fixed vocabulary, here of 2,429 tokens. The rest of this lecture uses words.
+:::
+
+# Bigram model
+
+::: notes
+The simplest model with a context uses only the previous word. This part fits it, generates text from it, scores it on held-out text, shrinks it, lengthens its context and tests it, which is the whole discipline of the course on one small language model.
+:::
+
+## Counts: code
+
+```r
+# Consecutive pairs (previous word r, next word m) in each training novel.
+pairs <- map_dfr(train_ids, function(x) {
+  tibble(r = head(x, -1), m = tail(x, -1))
+})
+bigram <- pairs |>
+  count(r, m, name = "n_rm") |>
+  group_by(r) |>
+  mutate(n_r = sum(n_rm), p_hat = n_rm / n_r) |>
+  ungroup()
+```
+
+::: notes
+The chunk takes every pair of consecutive words in each training novel, previous word r and next word m, counts each pair, n_rm, and divides by the count of the previous word, n_r, to get p_hat; train_ids is the training novels as integer ids in the vocabulary, built in a collapsed Code callout of the chapter. It prints nothing; the next slide gives the estimate it computes.
+:::
+
+## Counts
+
+::: {style="font-size: 0.8em"}
+$$
+\widehat p(m \mid r) = \frac{n_{rm}}{n_r},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $r$, $m$ — previous word and next word, words of the vocabulary
+- $n_{rm}$ — times word $m$ follows word $r$ in the training novels
+- $n_r = \sum_{m=1}^M n_{rm}$ — times $r$ is followed by any word
+:::
+
+::: notes
+A bigram is a pair of consecutive words, and the bigram model estimates the probability that word m follows word r from the pairs in the training novels, as the share of the times r was followed by m. These are the maximum likelihood estimates: for each r, the log-likelihood, the sum over m of n_rm times log p(m given r), maximized subject to the probabilities adding to 1, gives the observed shares. Row r of the M by M matrix of estimates is the estimated distribution of the next word after r. If Counts: code is dropped, say: the estimate comes from counting every pair of consecutive words in the training novels, n_rm, and dividing by the count of the previous word, n_r.
+:::
+
+## Counts: next words
+
+::: {.auto-table style="font-size: 0.85em"}
+|Word  |1                 |2                 |3             |4                |5              |
+|:-----|:-----------------|:-----------------|:-------------|:----------------|:--------------|
+|mr    |knightley (0.103) |darcy (0.094)     |elton (0.073) |crawford (0.062) |weston (0.055) |
+|miss  |crawford (0.141)  |woodhouse (0.107) |UNK (0.099)   |fairfax (0.071)  |bates (0.067)  |
+|she   |had (0.138)       |was (0.136)       |could (0.078) |UNK (0.060)      |would (0.039)  |
+|could |not (0.312)       |be (0.111)        |UNK (0.062)   |have (0.055)     |hardly (0.020) |
+|very  |UNK (0.155)       |much (0.072)      |well (0.060)  |little (0.034)   |good (0.033)   |
+:::
+
+::: notes
+The table shows the 5 most likely next words after a few words, each with its estimated probability. After could comes not with probability 0.312; after very the most likely class is UNK. Names follow mr and miss, and the words that follow she are the verbs.
+:::
+
+## Generation
+
+```r
+# Sample 40 words from the bigram model, starting from "she".
+generate_bigram <- function(first, n_words) {
+  out <- ids(first)
+  for (t in 2:n_words) {
+    row <- filter(bigram, r == out[t - 1])
+    out[t] <- row$m[sample.int(nrow(row), 1, prob = row$p_hat)]
+  }
+  vocab[out]
+}
+set.seed(seed)
+writeLines(strwrap(paste(generate_bigram("she", 40), collapse = " "), 72))
+```
+
+```
+she had moreover if quick return something that UNK for my only the
+case let her dear madam replied she had lived only UNK instantly turned
+away from the UNK since we wanted him she would not to your friend
+```
+
+::: notes
+A language model generates text by sampling: draw the next word from the estimated distribution after the previous word, append it, and repeat with it as the new previous word. This is how a large language model writes, one token at a time. Each pair of consecutive words is plausible; the whole is not a sentence, because the model sees one word back.
+:::
+
+## Held-out log loss: unigram
+
+::: {style="font-size: 0.8em"}
+$$
+\widehat{\pi}_m = \frac{n_m + 1}{N + M},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $n_m$ — times word $m$ occurs in the training novels
+- $N$ — number of training words
+- $+1$ — every word gets a positive probability, even one absent from the training text
+:::
+
+::: notes
+The bigram model is compared on the validation novel with the unigram model, which ignores the context and gives word m its share of the training words. The 1 added to each count gives every word a positive probability, even one absent from the training text; the estimate plays the part of the class proportions of the discriminant analysis lectures. Every model is scored on the same 77,738 words of the validation novel, the fourth word on. The unigram model's log loss is 5.549.
+:::
+
+## Held-out log loss: unseen pairs
+
+::: {.incremental style="font-size: 0.9em"}
+- Unigram log loss on the validation novel: 5.549
+- Bigram log loss: infinite
+  - 11.1% of the scored words follow a word they never followed in the training novels
+  - $n_{rm} = 0$, $\widehat p(m \mid r) = 0$, $-\log 0 = \infty$
+:::
+
+::: notes
+The bigram model's log loss is infinite: 11.1% of the scored words follow a word they never followed in the training novels, so n_rm = 0, the estimated probability is 0, and minus the log of 0 is infinity. One zero probability on a word that actually occurred makes the whole log loss infinite, the same failure as the unpenalized networks of the fitting lecture with a probability of exactly 0 or 1.
+:::
+
+## Held-out log loss: perplexity
+
+::: {style="font-size: 0.8em"}
+$$
+\text{Perplexity} = \exp(\text{Log loss}),
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Perplexity $k$ — as uncertain, on average, as a uniform choice among $k$ words
+- Unigram, validation novel: 257, against $M = 2{,}001$ for the uniform choice
+:::
+
+::: notes
+The perplexity of a model on a text is the exponential of its log loss, where the log loss uses the natural logarithm. A model that gives all M words probability 1 over M has log loss log M and perplexity M, so a perplexity of k means the model is, on average, as uncertain as a uniform choice among k words. The unigram model's validation perplexity is 257, against 2,001 for the uniform choice. Perplexity is per token, so it compares models only on the same tokens: here UNK lumps every rare word into one class, and other tokens would give a different perplexity on the same text.
+:::
+
+## Shrinkage
+
+::: {style="font-size: 0.75em"}
+$$
+\widehat p_\alpha(m \mid r) = \frac{n_{rm} + \alpha\,\widehat\pi_m}{n_r + \alpha}
+= \frac{n_r}{n_r + \alpha}\,\widehat p(m \mid r)
++ \frac{\alpha}{n_r + \alpha}\,\widehat\pi_m,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\alpha \ge 0$ — tuning parameter
+- $n_r/(n_r + \alpha)$ — weight on the bigram estimate
+- $\alpha/(n_r + \alpha)$ — weight on the unigram estimate
+- $\alpha = 0$ gives the bigram model; a very large $\alpha$ the unigram model
+:::
+
+::: notes
+The fix shrinks each row of the bigram matrix toward the unigram probabilities, so that, for alpha > 0, the estimate is never 0. Alpha is a tuning parameter, unrelated to the trees chapters' cost-complexity alpha and the support vector weights. Ridge regression shrinks estimates toward 0; this shrinks them toward the unigram, less for a frequent previous word than for a rare one, because the weight on the bigram estimate, n_r over n_r plus alpha, grows with the count of the previous word. Alpha is chosen on the validation novel.
+:::
+
+## Shrinkage: plot
+
+![](../_freeze/14-language-models/10-large-language-models/figure-html/alpha-figure-1.png){height=480 fig-align="center"}
+
+::: notes
+The validation log loss of the shrunk bigram over a grid of alpha, on a log scale. With alpha = 0.25 many words keep a probability near 0, and the validation log loss is 5.210. The smallest validation log loss, 4.682, is at alpha = 128 (circled), against 5.549 for the unigram, the dashed line.
+:::
+
+## Longer contexts: table
+
+::: {.auto-table}
+|Model   | Previous words| Possible contexts| Contexts in training| Validation words with an unseen context|
+|:-------|--------------:|-----------------:|--------------------:|---------------------------------------:|
+|Bigram  |              1|             2,001|                2,001|                                    0.0%|
+|Trigram |              2|         4,004,001|              109,521|                                   11.1%|
+|4-gram  |              3|     8,012,006,001|              345,726|                                   49.3%|
+:::
+
+::: notes
+A trigram model conditions on the previous two words and a 4-gram model on the previous three, each estimated the same way and shrunk toward the model with one word less. The number of possible contexts grows with the context and the training novels do not. With 563,503 training words, the 4-gram model has far more possible contexts than words to estimate them from, and 49.3% of the scored validation words come after three words never seen together in training.
+:::
+
+## Longer contexts: plot
+
+::: {.panel-tabset .fig-tabs}
+
+### Light shrinkage
+
+![](../_freeze/14-language-models/10-large-language-models/figure-html/light-figure-1.png)
+
+### Tuned shrinkage
+
+![](../_freeze/14-language-models/10-large-language-models/figure-html/tuned-figure-1.png)
+
+:::
+
+::: notes
+A trigram model conditions on the previous two words and a 4-gram model on the previous three, each estimated the same way and shrunk toward the model with one word less. The tabs show the training and validation log loss as the context grows from no previous words to three, with light shrinkage (alpha = 1 at every step) and with alpha chosen on the validation novel at each step. The context length is a flexibility. With light shrinkage the training log loss falls from 5.71 with no context to 1.12 with three previous words, and the validation log loss is U-shaped, smallest with one previous word (5.06) and 6.27 with three: the held-out curve of the bias-variance tradeoff. With tuned shrinkage (alpha of 128, 256 and 256 for one, two and three previous words) the validation log loss falls to 4.608 with two previous words and barely changes (4.602) with three, while the gap between training and validation widens. If Longer contexts: table is dropped, say: the number of possible contexts of a trigram or 4-gram model grows with the context and the training novels do not; with 563,503 training words, the 4-gram model has far more possible contexts than words to estimate them from, and 49.3% of the scored validation words come after three words never seen together in training.
+:::
+
+## Test results
+
+::: {.auto-table}
+|Model   | $\alpha$| Validation log loss| Validation perplexity| Test log loss| Test perplexity|
+|:-------|--------:|-------------------:|---------------------:|-------------:|---------------:|
+|Unigram |  &mdash;|               5.549|                   257|         5.519|             249|
+|Bigram  |      128|               4.682|                   108|         4.645|             104|
+|Trigram |      256|               4.608|                   100|         4.582|              98|
+|4-gram  |      256|               4.602|                   100|         4.578|              97|
+:::
+
+::: notes
+The models with alpha chosen on the validation novel are scored on the test novel once, here. On the 83,611 scored words of the test novel, the previous word cuts the perplexity from 249 to 104, and three previous words only to 97: counts of a context say nothing about a similar context never seen. That is the limit of counting, and the next part replaces counts with learned features.
+:::
+
+# Embeddings
+
+::: notes
+Counting treats every word as unrelated to every other. This part describes a word by the words that follow it, then writes the bigram model as a neural network that learns the description, an embedding.
+:::
+
+## Word vectors
+
+![](../_freeze/14-language-models/10-large-language-models/figure-html/pca-figure-1.png){height=520 fig-align="center"}
+
+::: notes
+Row r of the bigram matrix describes word r by the words that follow it, and words used alike should have similar rows. The figure takes the rows of the 500 most frequent words, their square roots (so that the few most frequent next words do not dominate), and plots their first two principal component scores, the principal components of the earlier lecture. A few words are marked by the part they play in a sentence, and some of those are labeled. Nothing in the computation knows the parts of speech, and the 33 marked words fall in separate regions: the names, the nouns, the determiners, the verbs, the pronouns (in two clusters), and the prepositions apart from to. The two components carry 17.0% of the variance of the rows.
+:::
+
+## Network form
+
+::: {.incremental style="font-size: 0.8em"}
+- Input — the previous word as $M$ dummy variables, one of them 1
+- Hidden layer — $K$ units, identity activation; its values are the $K$ weights from that word: its **embedding**
+- Output — softmax with $M$ units, the next-word probabilities
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+$$
+K = 50: \qquad 2 \times 50 \times 2{,}001 = 200{,}100
+\qquad \text{against} \qquad 4{,}004{,}001
+$$
+:::
+
+::: {style="font-size: 0.8em"}
+- about $200{,}100$ — weights of the network
+- $4{,}004{,}001$ — cells in the bigram matrix
+:::
+:::
+
+::: notes
+A word represented as a learned vector is an embedding. A bigram model written as a neural network learns embeddings directly: since one input is 1 and the rest 0, the hidden layer's values are the K weights from that word. The network is fit by minimizing the log loss, and the embedding's length is the number of hidden units K. With K = 50 it has about 2 times 50 times 2,001, which is 200,100 weights, against 4,004,001 cells in the bigram matrix. Words followed by similar words get similar embeddings, as the principal components of the previous slide give words with similar rows similar scores. A context never seen in training is still made of words with embeddings, so a model built on embeddings can predict from it.
+:::
+
+# Attention
+
+::: notes
+Embeddings describe single words, and the word to predict can depend on words far back. This part shows the problem, the weighted average that attention takes over the context, its likeness to the kernels of the support vector lectures, and the transformer that stacks it.
+:::
+
+## Long-range context
+
+```
+sir walter elliot of kellynch hall in somersetshire was a man who for
+his own amusement never took up any book but the baronetage there he
+found occupation for an
+```
+
+::: {.incremental style="font-size: 0.8em"}
+- `he` is word 26 and refers to Sir Walter Elliot, 24 words earlier
+- Bigram model sees: `he`
+- 4-gram model sees: `baronetage there he`
+:::
+
+::: notes
+In the passage from Persuasion, he is word 26 and refers to Sir Walter Elliot, 24 words earlier. The word after he depends on who he is. The bigram model sees only he, and the 4-gram model only baronetage there he.
+:::
+
+## Weighted averages
+
+::: {style="font-size: 0.75em"}
+$$
+A_t = \sum_{s \le t} \omega_{ts}\,x_s,
+\qquad
+\omega_{ts} = \frac{e^{x_t^\top x_s}}{\sum_{s' \le t} e^{x_t^\top x_{s'}}},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $x_s$ — embedding, a vector, of the word at position $s$
+- $x_t^\top x_s$ — inner product: how similar two embeddings are
+- $\omega_{ts}$ — weight word $t$ gives word $s$: positive, adding to 1 over $s \le t$
+- $A_t$ — new representation of the word at position $t$, an activation
+:::
+
+::: notes
+Attention, introduced in the deep learning lecture, gives each word a new representation, a weighted average of the representations of the words in its context, with weights from a softmax of similarities. The x_s is the embedding of the word at position s, the inner product of two embeddings measures how similar they are, omega_ts is the weight word t gives word s, positive, with the weights adding to 1 over the positions up to t, and A_t is the new representation of the word at position t, an activation as in the deep learning lecture.
+:::
+
+## Weighted averages: kernels
+
+::: {.incremental style="font-size: 0.9em"}
+- **KNN** — weight $1/K$ on each of the $K$ nearest responses, 0 on the rest
+- **Radial kernel** $\exp\left[-\gamma\sum_j(x_{ij} - x_{i'j})^2\right]$ — large nearby, nearly 0 far away
+- **Kernel regression** — weights proportional to the radial kernel: a softmax of $-\gamma\sum_j(x_{ij} - x_{i'j})^2$
+- **Attention** — the same normalized weighting, with the inner product as similarity
+:::
+
+::: notes
+The course has used this kind of weighted average before. KNN averages the K nearest training responses, weight 1 over K on each and 0 on the rest. The radial kernel of the support vector machines lecture is large for a nearby observation and nearly 0 for a distant one; kernel regression, not taught in this course, averages the training responses with weights proportional to it, a softmax of minus gamma times the squared distance. Attention is the same normalized weighting, with the inner product as the similarity and the other words of the text in place of the training observations. In a transformer the similarity and the average use three learned linear maps of the embeddings (the query, the key and the value). If Attention weights is dropped, say: in a trained model the embeddings and the maps are estimated, so which words attend to which is learned from the text; with embeddings in which walter and he are similar, he gives most of its weight to walter and to itself, 0.81 together, so its new representation is mostly an average of those two embeddings.
+:::
+
+## Attention weights
+
+```r
+# Made-up embeddings, one row per word.
+x <- rbind(walter = c(1.0, 0.2), baronetage = c(-0.8, 0.9),
+           there = c(-0.2, -1.0), he = c(0.9, 0.4))
+
+# Similarities of "he" with each word, softmax weights, new representation.
+similarity <- drop(x %*% x["he", ])
+omega <- exp(similarity) / sum(exp(similarity))
+A_he <- colSums(omega * x)
+round(cbind(similarity, weight = omega), 3)
+round(A_he, 3)
+```
+
+```
+           similarity weight
+walter           0.98  0.406
+baronetage      -0.36  0.106
+there           -0.58  0.085
+he               0.97  0.402
+[1] 0.666 0.252
+```
+
+::: notes
+Four words of the passage with made-up two-dimensional embeddings, chosen so that walter and he are similar. The printout gives the similarity of he with each word, the softmax weights, and the new representation of he. He gives weight 0.406 to walter, 0.402 to itself and 0.085 to there, so 0.81 of its weight goes to walter and itself, and its new representation, (0.666, 0.252), is mostly an average of those two embeddings. In a trained model the embeddings and the maps are estimated, so which words attend to which is learned from the text.
+:::
+
+## Transformer
+
+::: {.incremental style="font-size: 0.9em"}
+- Each layer: attention at every position, several times in parallel (heads)
+- Then a small neural network, the same at every position
+- Each layer's output is the next layer's input
+- A position attends only to itself and the positions before it
+- Last layer: a softmax over the vocabulary, the probabilities of word $t + 1$
+:::
+
+::: notes
+A transformer stacks layers, each of which computes attention at every position, several times in parallel with different maps (called heads), and passes each position's result through a small neural network of the kind in the first neural network lecture, the same at every position. Each layer's output is the next layer's input. In a language model a position attends only to itself and the positions before it, so that the model cannot see the word it is predicting. The last layer's representation of position t goes to a softmax over the vocabulary, the probabilities of the word at position t + 1, and all the weights are estimated together by minimizing the log loss with the gradient methods of the fitting lecture.
+:::
+
+# Training scale
+
+::: notes
+A large language model is this model, scaled, and then adapted. This part says how, at a high level.
+:::
+
+## Pretraining
+
+::: {.incremental style="font-size: 0.9em"}
+- Next-token prediction on a very large collection of text, minimizing the log loss over subword tokens
+- A transformer with many layers and a very large number of weights
+- Data, weights and computation increased together: the held-out log loss has been found to fall steadily
+:::
+
+::: notes
+A large language model is first pretrained on a very large collection of text by next-token prediction, minimizing the log loss of this lecture over subword tokens. It is a transformer with many layers and a very large number of weights, fit to text many orders of magnitude longer than the six novels here. As with the n-gram models, a more flexible model needs more data: the data, the number of weights and the computation are increased together, and the held-out log loss has been found to fall steadily as they grow.
+:::
+
+## Instruction tuning
+
+::: {.incremental style="font-size: 0.9em"}
+- **Instruction tuning** — training continues on instructions paired with good responses
+- **Learning from human preferences** — people rank responses, a model is fit to the rankings, and the language model is adjusted toward highly ranked responses
+:::
+
+::: notes
+A pretrained model continues text; it does not, by itself, answer a question or follow an instruction. It is then adapted, in two common ways. In instruction tuning, a kind of fine-tuning, training continues on examples of instructions paired with good responses, with the same log loss on the response tokens. In learning from human preferences, people rank several responses to the same prompt, a model is fit to predict those rankings, and the language model is adjusted toward responses that the fitted model ranks highly.
+:::
+
+# Limits
+
+::: notes
+Each limit of a large language model follows from what it is: a model trained to predict likely text, which can memorize, which must be evaluated on text it has not seen, and whose probabilities need not be calibrated. The small models of this lecture show each one.
+:::
+
+## Plausible text
+
+::: {style="font-size: 0.8em"}
+4-gram model, no shrinkage, sampled as the bigram model was:
+:::
+
+```
+she was not at the time the second carriage by mr collins and whenever
+any of the others too full of lines under the words to be made happy
+with such a part nothing but UNK you if you are looking very UNK you
+will UNK immediately opened to me the day after there were many ideas
+connected it was
+```
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+**Hallucination** — fluent, confident text that is false
+:::
+:::
+
+::: notes
+A 4-gram model without shrinkage, sampled as the bigram model was. It reads better than the bigram's output, and it joins runs of words copied from the training novels into a text none of them contains. Nothing in the log loss rewards a true statement over a likely one. A large language model can likewise produce fluent, confident text that is false, such as a citation to a paper that does not exist, called hallucination. One reason is the objective: a model trained to produce likely text produces false text wherever false text is likely.
+:::
+
+## Memorization
+
+::: {.incremental style="font-size: 0.9em"}
+- Share of the 8-word runs, in 200 generated words, found word for word in the training novels
+  - 4-gram model: 18.1%
+  - Bigram model: 0.0%
+- 4-gram training log loss, light shrinkage: 1.12
+:::
+
+::: notes
+Of the 8-word runs in 200 words generated by the 4-gram model, 18.1% occur word for word in the training novels, against 0.0% for the bigram model: the 4-gram model's low training log loss (1.12 in the Light shrinkage tab) is memorization, and its samples reproduce stretches of its training text. A large language model can likewise reproduce passages of its training text, including private or copyrighted material.
+:::
+
+## Leakage
+
+::: {.incremental style="font-size: 0.9em"}
+- Trigram log loss on *Northanger Abbey*
+  - held out: 4.608 (perplexity 100)
+  - among the training novels: 3.770 (perplexity 43)
+- Trigram training log loss: 3.799
+- **Contamination** — a benchmark's questions or answers appeared in the pretraining text
+:::
+
+::: notes
+Refit with Northanger Abbey among the training novels, the trigram model's log loss on Northanger Abbey is 3.770 (perplexity 43), against 4.608 (perplexity 100) when it was held out; the leaked number is close to the trigram's training log loss, 3.799. Large language models are compared on benchmarks, fixed sets of questions with known answers. When a benchmark's questions or answers appeared in the pretraining text (contamination, a form of leakage) the benchmark partly measures memorization, and because the pretraining text is very large and often not published, contamination can be hard to rule out.
+:::
+
+## Calibration
+
+::: {.panel-tabset .fig-tabs}
+
+### Tuned bigram
+
+![](../_freeze/14-language-models/10-large-language-models/figure-html/calibration-bigram-figure-1.png)
+
+### Trigram, light shrinkage
+
+![](../_freeze/14-language-models/10-large-language-models/figure-html/calibration-trigram-figure-1.png)
+
+:::
+
+::: notes
+A model is calibrated if, among the words where its most probable next word (its top choice) has probability about 0.3, the top choice is right about 30% of the time. The tabs group the scored words of the validation novel by that probability and plot the share of correct top choices, for the tuned bigram model and the trigram model with light shrinkage (alpha = 1). Points above the dashed line are underconfident, points below it overconfident. The tuned bigram's top choice has probability 0.130 on average and is right 16.0% of the time: shrinking toward the unigram leaves it underconfident. The lightly shrunk trigram's has 0.244 and is right 18.1% of the time: overfitting makes it overconfident. A two-word context seen once in training puts about half its probability on the word that followed it there, and the 5,840 words whose top choice has probability between 0.5 and 0.6 are predicted correctly 17.7% of the time. For a large language model too, neither the confidence of its wording nor a stated probability is evidence of correctness until it has been checked against held-out data. If Training text is dropped, say: a model learns the associations in its training text; a large language model reproduces them, including stereotypes about groups of people, and adaptation after pretraining can reduce some of them.
+:::
+
+## Training text
+
+::: {.incremental style="font-size: 0.9em"}
+- Words that follow `he` or `she` at least 60 times in the training novels
+  - `she` is followed by `felt` 3.4 times as often as `he` is
+  - `he` is followed by `replied` 3.8 times as often as `she` is
+:::
+
+::: notes
+A model learns the associations in its training text. Among the words that follow he or she at least 60 times in the training novels, she is followed by felt 3.4 times as often as he is, and he by replied 3.8 times as often as she is, facts about novels whose central characters are women that the model reproduces. A large language model reproduces the associations of its training text, including stereotypes about groups of people; adaptation after pretraining can reduce some of them.
+:::
+
+## Responsible use
+
+::: {.incremental style="font-size: 0.9em"}
+- Treat the output as a draft to be checked, not as a source
+- Give the model nothing private or confidential
+- Follow course and employer rules; say when and how you used one
+- You are responsible for the work you hand in, and can explain it line by line
+:::
+
+::: notes
+For coursework and for work as a data scientist: treat the output as a draft to be checked, not as a source, verifying facts and citations against the sources themselves and running and testing any code; give the model nothing private or confidential, such as data you are not permitted to share; follow each course's and employer's rules about such tools, and say when and how you used one; and remember that you, not the tool, are responsible for the work you hand in, which you should be able to explain line by line.
+:::
+
+## Conclusion
+
+- A language model is a classifier trained by log loss
+- Held-out log loss judges it; shrinkage fixes zero counts
+- Longer contexts are more flexible and overfit
+- Embeddings are features; attention is a kernel-like average
+- A large language model is a pretrained, adapted transformer
+- It predicts likely text, not true text: verify its output
+
+::: notes
+A language model is a classifier over the tokens of a fixed vocabulary: it predicts the next token from the ones before it with a softmax and is trained by minimizing the log loss. It is evaluated by its log loss on held-out text, or its perplexity, which compares models only on the same tokens. Counting word sequences gives unseen ones probability 0 and an infinite log loss; shrinkage toward a simpler model, tuned on validation data, fixes it, and the test data are scored once. Longer contexts are more flexible: the training loss falls toward memorization while the held-out loss stops improving.
+
+Embeddings are learned features that make words used alike similar, as hidden units are learned features and principal components summarize a matrix in a few directions. Attention gives each word a softmax-weighted average of its context, the kind of weighting KNN and kernels use, and a transformer stacks such layers. A large language model is a transformer pretrained by next-token prediction on a very large amount of text and then adapted to follow instructions. Its limits follow from what it is: it predicts likely text, not true text; it can memorize its training data, so held-out evaluation must be truly held out; its probabilities need not be calibrated; and it reproduces the associations of its training text.
+
+This lecture closes the course's path through supervised learning, from linear and logistic regression through classification, resampling, regularization, trees, support vector machines and neural networks: each method has been a model, a loss to minimize, a flexibility tuned on held-out data, and a test the tuning never saw. The final review follows.
+:::

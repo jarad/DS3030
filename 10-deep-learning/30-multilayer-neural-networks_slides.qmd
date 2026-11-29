@@ -1,0 +1,810 @@
+---
+title: "Multilayer Neural Networks"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.fig-tabs img { max-height: 540px; }
+        .reveal .panel-tabset .tab-content.wide-tabs img { max-height: 500px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal .columns pre { margin: 0; }
+        .reveal .columns pre code { max-height: none; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-small pre { font-size: 0.46em; }
+        .reveal .code-med pre { font-size: 0.5em; }
+        .reveal .code-small pre code, .reveal .code-med pre code { max-height: none !important; }
+        .reveal .code-wrap pre, .reveal .code-wrap pre code { white-space: pre-wrap; }
+        .reveal .auto-table table { width: auto; margin: 0 auto; }
+        .reveal .auto-table table col { width: auto !important; }
+        .reveal .auto-table th:first-child, .reveal .auto-table td:first-child { white-space: nowrap; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 10-deep-learning/30-multilayer-neural-networks.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Cell segmentation
+- Two hidden layers
+  - Model
+  - Parameter count
+  - Forward pass
+- Backpropagation
+  - Output layer
+  - Hidden layers
+- Fitting
+  - Two-layer fit
+:::
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Depth
+  - Composed features
+  - Width and depth
+- Vanishing gradients
+- Softmax output
+  - Scats
+  - Softmax function
+  - Multi-class log loss
+  - Fit
+- Comparison
+  - Classifiers
+  - Results
+:::
+:::
+
+::: notes
+Distilled from the chapter's five learning objectives: the network with two hidden layers, its symbols and its number of parameters, K_1(p + 1) + K_2(K_1 + 1) + K_2 + 1; backpropagation for any number of hidden layers, from the output error and the recursion for the matrices of errors, and its check against a numerical gradient; a deeper network's hidden layers as features built from features, a deeper network compared with a wider single layer of about the same number of weights, and vanishing gradients from the product of slopes across layers and why the ReLU reduces them; the softmax output for M classes, its equivalence with the logistic output when M = 2, the gradient of the multi-class log loss, and fitting a softmax network with nnet(); and the evaluation of neural networks against logistic regression, the lasso, a random forest and a support vector machine by cross-validation and test error rate and log loss, with what such a comparison does and does not show. The agenda is in the order of the deck, which follows the chapter, and names every part and subsection the deck spends slides on. The agenda lists only subsections with a core slide, so no agenda line is skipped when an optional slide is dropped: Forward pass and Scats keep a core slide, and Numerical check, Adaptive learning rate, Learned features and Two classes, whose slides are all optional, have no agenda line. The collapsed Code callouts, the Beyond this course callouts (depth separation; batch normalization and residual connections) and the For example callout (the first test scat's softmax) are not in the deck; the chapter's open chunks that are not slides are listed in the outline.
+
+This is the third of five lectures on neural networks, and it is examined on the final. The first two fit networks with one hidden layer, with nnet() and from scratch. This lecture stacks hidden layers, extends backpropagation to them, asks what depth adds, gives the output layer more than two classes, and compares the networks with the course's other classifiers. The reading is ISLR2 Sections 10.2 and 10.6.
+
+Timing: one 50-minute period on Fri 2026-12-04. The core slides, the agenda and 27 content slides, come to 45.0 minutes. Six optional slides add 9.0 minutes, 54.0 in all, more than the period. They are in the drop order, the first to drop first: Adaptive learning rate (1.5 minutes), Forward pass: code (1), Scats: plot (1.5), Two classes (1.5), Numerical check (1.5) and Learned features (2). Teach the core in the order of the deck and add optional slides only if time is left: the core leaves 5 minutes of slack, which the last three to drop (Two classes, Numerical check and Learned features, 5.0 minutes) would fill exactly. Each affected core slide's notes say what to say if an optional slide is dropped. The next lecture, deep learning, is an overview that is not examined on the final.
+:::
+
+# Cell segmentation
+
+::: notes
+Question: as in the previous two lectures, can two measurements of a cell's outline tell whether imaging software segmented the cell well, and now, does a network with more than one hidden layer tell it better than a network with one? The data are the cells of the previous lectures, modeldata::cells, with the study's own training cells and test cells. The inputs are x_1 and x_2, the base-10 logarithms of a cell's ellipsoid volume and of its channel 2 total intensity, standardized with the training cells' means and standard deviations. A cell is coded y_i = 1 when it is well segmented (WS) and y_i = 0 when it is poorly segmented (PS).
+:::
+
+## Cell segmentation: plot
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/cell-figure-1.png){fig-align="center" height=560}
+
+::: notes
+The 1,009 training cells are the points. The well-segmented cells (triangles) sit in a band of high intensity that a line cannot follow; the first lecture's network with K = 3 hidden units enclosed the band with a boundary built from three smooth steps.
+:::
+
+# Two hidden layers
+
+::: notes
+The data are the training cells of the first figure. A network with two hidden layers feeds the activations of the first hidden layer into a second hidden layer, and the second layer's into the output.
+:::
+
+## Model
+
+::: {style="font-size: 0.65em"}
+$$
+\begin{aligned}
+A^{(1)}_k &= g\left(w^{(1)}_{k0} + \sum_{j=1}^p w^{(1)}_{kj}x_j\right),
+\qquad k = 1, \ldots, K_1, \\
+A^{(2)}_q &= g\left(w^{(2)}_{q0} + \sum_{k=1}^{K_1}
+w^{(2)}_{qk}A^{(1)}_k\right),
+\qquad q = 1, \ldots, K_2, \\
+f(x) &= \beta_0 + \sum_{q=1}^{K_2}\beta_qA^{(2)}_q,
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $x = (x_1, \ldots, x_p)$ — the $p$ inputs
+- $K_1$, $K_2$ — hidden units of layers 1 and 2, indexed $k$ and $q$
+- $w^{(1)}_{k0}, w^{(1)}_{kj}$; $w^{(2)}_{q0}, w^{(2)}_{qk}$ — intercepts and weights
+- $A^{(1)}_k$, $A^{(2)}_q$ — activations, $g$ the activation function; the superscript names the layer
+- $\beta_0$, $\beta_q$ — intercept and weights of the output
+:::
+
+::: notes
+A network with two hidden layers feeds the activations of the first hidden layer into a second hidden layer, and the second layer's into the output. K_1 and K_2 are the numbers of hidden units in the first and second layers, the first layer's units indexed k and the second's q. A first-layer unit has an intercept and one weight per input; a second-layer unit has an intercept and one weight per unit of the first layer. The superscript in parentheses names the layer, and is not a power. The activation function g is the same in both layers. With two classes the output layer is the first lecture's: Y_i given x_i is Bernoulli with probability p(x_i) = e^f(x_i) / (1 + e^f(x_i)), and the weights minimize the training log loss L(theta), the mean over the training observations of the per-observation loss, with theta all of the network's weights. More layers repeat the second line, each layer taking the previous layer's activations as its inputs.
+:::
+
+## Parameter count
+
+::: {style="font-size: 0.8em"}
+$$
+K_1(p + 1) + K_2(K_1 + 1) + K_2 + 1.
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $K_1(p + 1)$ — first layer: an intercept and $p$ weights per unit
+- $K_2(K_1 + 1)$ — second layer: an intercept and $K_1$ weights per unit
+- $K_2 + 1$ — output: an intercept and $K_2$ weights
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+Cells, $p = 2$, $K_1 = 6$, $K_2 = 4$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+6(2 + 1) + 4(6 + 1) + 4 + 1 = 51
+$$
+:::
+:::
+
+::: notes
+Each unit of the first layer has an intercept and p weights, each unit of the second layer an intercept and K_1 weights, and the output an intercept and K_2 weights. The second term is the new one, and it is a product: every unit of the second layer is connected to every unit of the first. For the cells, with p = 2, K_1 = 6 and K_2 = 4, the count is the last display, 51 weights. A single layer, with K(p + 2) + 1 weights, comes within 2 weights with K = 12 units and 49 weights (K = 13 would be as close, on the other side), the single layer the Width and depth table compares it with.
+:::
+
+## Forward pass
+
+::: {style="font-size: 0.8em"}
+$$
+\mathbf{Z}^{(l)} = \mathbf{A}^{(l-1)}\mathbf{W}^{(l)\top},
+\qquad
+\mathbf{A}^{(l)} = \left[\mathbf{1}, g\left(\mathbf{Z}^{(l)}\right)\right],
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\mathbf{A}^{(0)} = \mathbf{X}$ — $n \times (p + 1)$ model matrix, with a column of ones; $l = 1, 2, \ldots$
+- $\mathbf{W}^{(l)}$ — $K_l \times (K_{l-1} + 1)$ weights of layer $l$, one row per unit; $K_0 = p$
+- $\mathbf{Z}^{(l)}$ — $n \times K_l$ linear combinations $z^{(l)}_{ik}$ of layer $l$'s units
+- $\mathbf{A}^{(l)}$ — $n \times (K_l + 1)$ activations, with a column of ones $\mathbf{1}$ for the next layer's intercepts
+- Output, layer $H + 1$: $\mathbf{W}^{(H+1)} = (\beta_0, \beta_1, \ldots, \beta_{K_H})$, $\mathbf{Z}^{(H+1)}$ the outputs $f(x_i)$; the logistic function gives $\widehat p$
+:::
+
+::: notes
+In matrices, with n observations: the inputs are A^(0) = X, the n x (p + 1) model matrix with a column of ones, and for each layer l = 1, 2, ... the display. W^(l) is the K_l x (K_{l-1} + 1) matrix of layer l's weights, one row per unit, as W was in the previous lecture, with K_0 = p; Z^(l) is the n x K_l matrix of the linear combinations that layer l's units compute; A^(l) is the n x (K_l + 1) matrix of layer l's activations, with a column of ones for the next layer's intercepts and g applied to each entry. With H hidden layers the output layer is layer H + 1: its weights are the row (beta_0, beta_1, ..., beta_{K_H}), Z^(H+1) is the n x 1 matrix of outputs f(x_i), and the logistic function turns it into the probabilities p-hat. (H counts hidden layers, because L is the loss.) If Forward pass: code is dropped, say: forward() computes this pass for any number of layers. The weights are a list of matrices, weights[[l]] is W^(l), and A^(l) is A[[l + 1]], since R counts from 1; the loop computes Z and then A layer by layer, and the last layer's A is the vector of probabilities. The default act = sigmoid is a list holding the activation g (plogis) and its slope g'(z) = g(z)[1 - g(z)], which backprop() calls as act$slope.
+:::
+
+## Forward pass: code
+
+::: {.code-med}
+```r
+# Sigmoid activation, and its slope g'(z) = g(z)[1 - g(z)].
+sigmoid <- list(g = plogis,
+                slope = function(z) {
+                  plogis(z) * (1 - plogis(z))
+                })
+
+# Forward pass: each layer's linear combinations Z and activations A;
+# A[[1]] is X, and the last A is the vector of probabilities.
+forward <- function(weights, X, act = sigmoid) {
+  A <- list(X)
+  Z <- list()
+  H <- length(weights) - 1
+  for (l in seq_len(H + 1)) {
+    Z[[l]] <- A[[l]] %*% t(weights[[l]])
+    if (l <= H) {
+      A[[l + 1]] <- cbind(1, act$g(Z[[l]]))
+    } else {
+      A[[l + 1]] <- plogis(Z[[l]])
+    }
+  }
+  list(A = A, Z = Z)
+}
+```
+:::
+
+::: notes
+forward() computes this pass for any number of layers. The weights are a list of matrices, weights[[l]] = W^(l), and A^(l) is A[[l + 1]], since R counts from 1. The sigmoid is a list holding the activation and its slope g'(z) = g(z)[1 - g(z)]. Z[[l]] is A[[l]] times the transpose of weights[[l]]; for a hidden layer, A[[l + 1]] is a column of ones next to g of Z[[l]], and for the output layer it is the logistic function of Z[[l]], the probabilities. With backprop() below, it generalizes the previous lecture's log_loss() and gradient() from one hidden layer to a list of weight matrices. If this slide is dropped, say the sentences in the notes of Forward pass.
+:::
+
+# Backpropagation
+
+::: notes
+The data are the training cells, as the model matrix X with a column of ones and the inputs x_1 and x_2, and the response vector y of 0s and 1s. The previous lecture derived the gradient for one hidden layer; the same chain rule, applied one layer at a time, gives it for any number.
+:::
+
+## Output layer
+
+::: {style="font-size: 0.7em"}
+$\delta^{(l)}_{ik} = \partial L_i/\partial z^{(l)}_{ik}$ — error of unit $k$ of layer $l$, observation $i$; at the output, layer $H + 1$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\delta^{(H+1)}_i = \frac{\partial L_i}{\partial f_i} = \widehat p_i - y_i,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\delta^{(H+1)}_i = e_i$ — the output error
+- $\boldsymbol{\Delta}^{(H+1)} = \widehat p - y$ — in matrices, an $n \times 1$ matrix
+:::
+
+::: notes
+Write delta^(l)_ik for the derivative of L_i with respect to z^(l)_ik, the error of unit k of layer l for observation i: how the observation's loss changes with the linear combination the unit computes. At the output, layer H + 1, the previous lecture found the display, the output error e_i. In matrices, Delta^(H+1) = p-hat - y, an n x 1 matrix.
+:::
+
+## Hidden layers
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+\delta^{(l)}_{ik} &= \frac{\partial L_i}{\partial z^{(l)}_{ik}} \\
+&= \sum_{q=1}^{K_{l+1}}
+\frac{\partial L_i}{\partial z^{(l+1)}_{iq}}\,
+\frac{\partial z^{(l+1)}_{iq}}{\partial A^{(l)}_{ik}}\,
+\frac{\partial A^{(l)}_{ik}}{\partial z^{(l)}_{ik}} \\
+&= \left(\sum_{q=1}^{K_{l+1}}\delta^{(l+1)}_{iq}\,w^{(l+1)}_{qk}\right)
+g'\left(z^{(l)}_{ik}\right).
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $q$ — the units of layer $l + 1$, the only route from unit $k$ of layer $l$ to the loss
+- $w^{(l+1)}_{qk}$ — weight from unit $k$ of layer $l$ to unit $q$ of layer $l + 1$
+- $g'$ — derivative of the activation
+:::
+
+::: notes
+A unit k of hidden layer l reaches the loss only through the units q of layer l + 1, each of which receives its activation A^(l)_ik = g(z^(l)_ik) with weight w^(l+1)_qk, as in the two-layer model. The chain rule sums over those routes (the chapter writes the display on one line; the slide breaks it before the second and third equals signs): the error of a unit is the sum of the next layer's errors, each passed back through its weight, times the slope g' of the unit's activation.
+:::
+
+## Hidden layers: gradient
+
+::: {style="font-size: 0.7em"}
+$z^{(l)}_{ik} = \sum_{j=0}^{K_{l-1}} w^{(l)}_{kj}A^{(l-1)}_{ij}$, with $A^{(l-1)}_{i0} = 1$ for the intercept, so
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\frac{\partial L_i}{\partial w^{(l)}_{kj}} = \delta^{(l)}_{ik}
+A^{(l-1)}_{ij}.
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Error times what feeds the unit
+:::
+
+::: notes
+A weight w^(l)_kj enters only z^(l)_ik, the sum over j from 0 to K_{l-1} of w^(l)_kj A^(l-1)_ij, with A^(l-1)_i0 = 1 for the intercept, so the derivative of L_i with respect to the weight is the unit's error times the activation of the unit that feeds it: the same form as the output layer's, error times input, one layer further back.
+:::
+
+## Hidden layers: matrix form
+
+::: {style="font-size: 0.8em"}
+$$
+\boldsymbol{\Delta}^{(l)} = \left(\boldsymbol{\Delta}^{(l+1)}
+\mathbf{W}^{(l+1)}_{-0}\right) \odot g'\left(\mathbf{Z}^{(l)}\right),
+\qquad
+\nabla_{\mathbf{W}^{(l)}}L = \frac1n\boldsymbol{\Delta}^{(l)\top}
+\mathbf{A}^{(l-1)},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\boldsymbol{\Delta}^{(l)}$ — $n \times K_l$ matrix of the errors $\delta^{(l)}_{ik}$
+- $\mathbf{W}^{(l+1)}_{-0}$ — $\mathbf{W}^{(l+1)}$ without its first column, the intercepts
+- $\odot$ — entry-by-entry product of two matrices of the same size
+- $\nabla_{\mathbf{W}^{(l)}}L$ — $K_l \times (K_{l-1} + 1)$ matrix, laid out like $\mathbf{W}^{(l)}$
+- $H = 1$: the previous lecture's formulas
+:::
+
+::: notes
+In matrices, with Delta^(l) the n x K_l matrix of the errors delta^(l)_ik, the display. W^(l+1)_{-0} is W^(l+1) without its first column, the intercepts, which no unit of layer l feeds; the circled dot multiplies two matrices of the same size entry by entry; and the gradient is the K_l x (K_{l-1} + 1) matrix of partial derivatives of L, laid out like W^(l). With one hidden layer (H = 1) these are the previous lecture's formulas, whose Delta and A are Delta^(1) and A^(1) here: Delta^(2) = e and W^(2)_{-0} = (beta_1, ..., beta_K), so delta^(1)_ik = e_i beta_k g'(z_ik).
+:::
+
+## Hidden layers: steps
+
+::: {style="font-size: 0.7em"}
+Backpropagation:
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+1. Forward pass
+2. Output error $\widehat p - y$
+3. Errors $\boldsymbol{\Delta}^{(l)}$, run backward from layer $H$ to layer 1
+4. Each layer's gradient: its errors times what feeds it
+:::
+
+::: notes
+Backpropagation is the forward pass, then the output error, then the recursion run backward from the output to the first hidden layer, each layer's gradient its errors times what feeds it.
+:::
+
+## Hidden layers: code
+
+::: {.code-med}
+```r
+# Gradient of the mean log loss: errors from the output back to layer 1.
+backprop <- function(weights, X, y, act = sigmoid) {
+  pass <- forward(weights, X, act)
+  H <- length(weights) - 1
+  grads <- list()
+  delta <- pass$A[[H + 2]] - y
+  for (l in (H + 1):1) {
+    grads[[l]] <- crossprod(delta, pass$A[[l]]) / nrow(X)
+    if (l > 1) {
+      delta <- (delta %*% weights[[l]][, -1, drop = FALSE]) *
+        act$slope(pass$Z[[l - 1]])
+    }
+  }
+  grads
+}
+```
+:::
+
+::: notes
+backprop() runs the forward pass, takes the output error as delta, and then loops from the output layer back to layer 1: each layer's gradient is crossprod of its errors with the activations that feed it, divided by n, and, for every layer after the first, the errors of the previous layer are delta times the weights without the intercept column, times the slope of the activation at that layer's Z. The list it returns has one gradient matrix per layer, laid out like the weights. It calls forward() for the pass and, through its default act = sigmoid, the activation's slope as act$slope, g'(z) = g(z)[1 - g(z)] for the sigmoid (both are defined on the optional Forward pass: code slide, whose words are in the notes of Forward pass). If Numerical check is dropped, say, for the objective to verify the gradient against a numerical one: central differences of the loss, with two evaluations per weight, approximate each partial derivative; that is too slow to fit with, but it checks the formulas. At starting weights for the network with K_1 = 6 and K_2 = 4, drawn as nnet() draws them, uniformly from -0.7 to 0.7, the largest of the 51 partial derivatives is 1.0 x 10^-2 and backpropagation and central differences agree to 5.8 x 10^-12.
+:::
+
+## Numerical check
+
+```r
+# Inputs with a column of ones, and the class coded 0 or 1.
+X <- cbind(1, train$x1, train$x2)
+y <- y_train
+
+# Backpropagation against central differences, at starting weights.
+set.seed(seed)
+weights_start <- start_weights(c(2, K_1, K_2, 1))
+backprop_grad <- unlist(backprop(weights_start, X, y))
+numerical <- numerical_gradient(weights_start, X, y)
+c(largest = max(abs(backprop_grad)),
+  difference = max(abs(backprop_grad - numerical)))
+```
+
+```
+     largest   difference 
+1.001923e-02 5.843943e-12 
+```
+
+::: notes
+As in the previous lecture, central differences of the loss approximate each partial derivative. Starting weights are drawn as nnet() draws them, uniformly from -0.7 to 0.7; start_weights(), log_loss() and numerical_gradient() are the chapter's helpers in a collapsed Code callout. At starting weights for the network with K_1 = 6 and K_2 = 4, the largest of the 51 partial derivatives is 1.0 x 10^-2 (the 'largest' entry) and the largest difference between backpropagation and central differences is 5.8 x 10^-12: the two agree to 5.8 x 10^-12. Nothing later uses this slide. If it is dropped, say the sentences in the notes of Hidden layers: code.
+:::
+
+# Fitting
+
+::: notes
+The data are the training cells. The previous lecture's gradient descent needed a learning rate chosen by trial, and with a fixed rate it was still short of nnet()'s minimum after thousands of steps.
+:::
+
+## Adaptive learning rate
+
+::: {.code-small}
+```r
+# Gradient descent with weight decay lambda; the learning rate grows by
+# 10% after a step that lowers the criterion and halves after one that
+# would not, which is then not taken.
+train_network <- function(weights, X, y, lambda = 0, steps = 2000,
+                          eta = 1, act = sigmoid) {
+  criterion <- function(w) {
+    log_loss(w, X, y, act) + lambda * sum(unlist(w)^2) / nrow(X)
+  }
+  current <- criterion(weights)
+  for (t in seq_len(steps)) {
+    grads <- backprop(weights, X, y, act)
+    trial <- Map(function(W, G) {
+      W - eta * (G + 2 * lambda * W / nrow(X))
+    }, weights, grads)
+    if (criterion(trial) < current) {
+      weights <- trial
+      current <- criterion(trial)
+      eta <- 1.1 * eta
+    } else {
+      eta <- eta / 2
+    }
+  }
+  structure(weights, criterion = current)
+}
+```
+:::
+
+::: notes
+The fits minimize the previous lecture's weight decay criterion divided by n, L(theta) + (lambda / n) times the sum of the squared weights, with gradient the gradient of L plus (2 lambda / n) theta, the sum running over all the weights, intercepts included, and lambda the weight decay, nnet()'s decay. Each step tries theta minus eta times the criterion's gradient, with eta the learning rate. If the criterion falls, the step is kept and eta grows by 10%; if it does not, the step is rejected and eta is halved. This is a version of the bold driver rule: a rate that is too large is cut until steps succeed, and one that is too small grows until they start to fail, so the starting rate, 1, is arbitrary. Because a network's loss has local minima, each fit keeps the best of several random starts, as nnet()'s fits did in the previous lectures (fit_network() in the chapter). If this slide is dropped, say these sentences on Two-layer fit.
+:::
+
+## Two-layer fit
+
+::: {.panel-tabset .fig-tabs}
+
+### Single layer, $K = 3$
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/narrow-figure-1.png)
+
+### Two layers, $K_1 = 6$, $K_2 = 4$
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/deep-figure-1.png)
+
+:::
+
+::: notes
+The first lecture's single layer with K = 3 and the two-layer network with K_1 = 6 and K_2 = 4, both fit by fit_network() (gradient descent with an adaptive learning rate), best of five starts of 2,000 steps, with weight decay lambda = 0.01, the weight decay the previous lecture chose by cross-validation for the single layer with K = 3 (it is not tuned for the two-layer network). The tabs show the two networks' regions classified WS and boundaries p-hat(x) = 0.5. The two boundaries enclose the same band and differ where there are few training cells or none, at the ends of the band and above it. Their training log losses and test error rates are in the Width and depth table. If Adaptive learning rate is dropped, say: the fits are by gradient descent with an adaptive learning rate, each step kept and its rate grown by 10% if the criterion falls, rejected and its rate halved if it does not, each fit the best of several random starts.
+:::
+
+# Depth
+
+::: notes
+The data are the training cells, and the network is the two-layer fit of the previous section.
+:::
+
+## Learned features
+
+::: {.panel-tabset .fig-tabs}
+
+### Layer 1
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/layer-1-figure-1.png)
+
+### Layer 2
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/layer-2-figure-1.png)
+
+:::
+
+::: notes
+The tabs shade the activation of every hidden unit of the two-layer fit over the cells' plot, from white (activation 0) to grey (activation 1), with a dashed line where it is 0.5: the 6 units of the first hidden layer, then the 4 of the second. Every first-layer unit is a smooth step across a straight line, as in the first lecture: its activation is g of one linear combination of x_1 and x_2. A second-layer unit is g of a linear combination of those steps, so its 0.5 contour is a curve, not a line. If this slide is dropped, say these sentences on Composed features.
+:::
+
+## Composed features
+
+::: {.incremental style="font-size: 0.7em"}
+- Single layer: the output is a logistic regression on the activations $A_k$
+- Two layers: a logistic regression on the activations $A^{(2)}_q$, each a learned function of the $A^{(1)}_k$
+- Features of features, like $x_1x_2$ built by feature engineering, but both levels estimated from the data
+:::
+
+::: notes
+The first lecture read a single-layer network as a logistic regression on features it learned, the activations A_k. With two layers, the output is a logistic regression on the second layer's activations, and each of those is a learned function of the first layer's: the network builds features of features, as feature engineering builds a product x_1 x_2 from the explanatory variables, but with both levels estimated from the data. If Learned features is dropped, say: every first-layer unit is a smooth step across a straight line, as in the first lecture, its activation g of one linear combination of x_1 and x_2; a second-layer unit is g of a linear combination of those steps, so its 0.5 contour is a curve, not a line.
+:::
+
+## Width and depth
+
+::: {.auto-table}
+|Network                    | Weights| Training log loss| Test log loss| Test error rate|
+|:--------------------------|-------:|-----------------:|-------------:|---------------:|
+|Single layer, K = 3        |      13|             0.461|         0.455|           22.9%|
+|Single layer, K = 12       |      49|             0.463|         0.457|           23.3%|
+|Two layers, K1 = 6, K2 = 4 |      51|             0.457|         0.457|           23.8%|
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+Wide single layer against two layers, test log loss: difference 0.0006, standard error 0.0024
+:::
+:::
+
+::: notes
+The table compares the single layer with K = 3, a single layer with K = 12 units and 49 weights, and the two-layer network with 51 weights, all fit by fit_network() with lambda = 0.01, best of five starts. The training log losses are within 0.006 of each other. Between the wide single layer and the two-layer network, which have nearly the same number of weights, the test log loss differs by 0.0006, with a standard error of 0.0024 from the 1,010 paired test-cell losses (a standard error that reflects the sample of test cells, not the random starts): no difference the test cells can detect. On these two inputs depth gains nothing detectable over width. The Beyond this course callout on depth separation is not used.
+:::
+
+# Vanishing gradients
+
+::: notes
+The data are the training cells. The network is deeper than any so far: H = 5 hidden layers of 10 units each, at starting weights.
+:::
+
+## Vanishing gradients: slopes
+
+::: {style="font-size: 0.7em"}
+$H = 5$ hidden layers of 10 units, at starting weights
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Layer 1's errors: the output error times $H$ weight matrices $\mathbf{W}^{(l+1)}_{-0}$ and $H$ slopes $g'\left(\mathbf{Z}^{(l)}\right)$
+- Sigmoid: $g'(z) \le g'(0) = \tfrac14$, a factor of at least 4 per layer: $4^{H} = 1{,}024$
+- ReLU, $g(z) = (z)_+$: slope 1 on an active unit ($z > 0$), 0 otherwise
+:::
+
+::: notes
+Unrolling the recursion of the Backpropagation section, layer 1's errors are the output error multiplied, layer by layer, by a weight matrix W^(l+1)_{-0} and by the slopes g' of Z^(l): a product of H weight matrices and H slopes. A sigmoid's slope is at most g'(0) = 1/4, so the slopes alone shrink the error by at least a factor of 4 per layer, 4^H = 1,024 over 5 layers. The weights multiply it by their own sizes, which may or may not make up for that (large weights can make the gradient explode instead). The ReLU, g(z) = (z)_+, has slope 1 on an active unit (z > 0) and 0 otherwise, so on active units its slope does not shrink the error.
+:::
+
+## Vanishing gradients: plot
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/vanishing-figure-1.png){fig-align="center" height=500}
+
+::: notes
+The figure shows the size of the gradient of each layer's weights, the root mean square of the entries of the gradient of L with respect to W^(l), layer 6 being the output, with sigmoid and with ReLU hidden units, each the median over 20 sets of starting weights; the two activations use the same starting weights. With sigmoid hidden units the gradient shrinks at every layer going back from the output, and the output layer's gradient is 1,634 times the first hidden layer's, more than 4^5: at these starting weights the weights do not make up for the slopes. With ReLU units the ratio is 6.6. This, with its cheap slope, is why ReLU is the usual activation in deep networks; the two-layer network above is shallow enough for the sigmoid. The Beyond this course callout (scaling the starting weights, batch normalization, residual connections) is not used.
+:::
+
+# Softmax output
+
+::: notes
+A second dataset, because the cells have two classes.
+:::
+
+## Scats
+
+::: {style="font-size: 0.7em"}
+- Response: `Species` (bobcat, coyote, gray fox)
+- Explanatory variables ($p = 6$):
+  - `Length`, `Diameter`, `Mass`
+  - `d13C`, `d15N`, `CN`
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- Training scats: 35 bobcat, 20 coyote, 12 gray fox
+- Test scats: 34
+:::
+
+::: notes
+Question: can measurements of a scat (a sample of animal feces) found on a trail tell which carnivore left it? modeldata::scat holds 110 scats collected in coastal California, each identified by DNA as from a bobcat, a coyote, or a gray fox (Reid, 2015, Wildlife Biology). This lecture uses six continuous, mostly complete measurements: Length, Diameter, Mass, the carbon and nitrogen isotope ratios d13C and d15N, and the carbon-to-nitrogen ratio CN. The observations are scats; the 101 with all six recorded are split at random into training scats (two thirds) and test scats. If Scats: plot is dropped, say: coyote scats tend to have the highest nitrogen ratio, a median d15N of 8.9 against 6.1 for bobcats; gray fox scats are the narrowest, a median diameter of 15.2 against 18.0 for bobcats; the three species overlap on every measurement, and bobcats, the most common, overlap with both of the others.
+:::
+
+## Scats: plot
+
+::: {.panel-tabset .wide-tabs}
+
+### Isotopes
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/isotope-figure-1.png)
+
+### Size
+
+![](../_freeze/10-deep-learning/30-multilayer-neural-networks/figure-html/size-figure-1.png)
+
+:::
+
+::: notes
+The tabs show the training scats on two pairs of measurements: the two isotope ratios, and diameter and mass. Coyote scats (triangles) tend to have the highest nitrogen ratio, a median d15N of 8.9 against 6.1 for bobcats; gray fox scats (squares) are the narrowest, a median diameter of 15.2 against 18.0 for bobcats. The three species overlap on every measurement, and bobcats, the most common, overlap with both of the others. If this slide is dropped, say these sentences on Scats.
+:::
+
+## Softmax function
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+f_m(x) &= \beta_{m0} + \sum_{k=1}^{K}\beta_{mk}A_k, \\
+p_m(x) &= \Pr(Y = m \mid x) = \frac{e^{f_m(x)}}{\sum_{m'=1}^M
+e^{f_{m'}(x)}},
+\qquad m = 1, \ldots, M,
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $M$ — number of classes, indexed $m$ (not the hidden units' $K$)
+- $A_1, \ldots, A_K$ — activations of the last hidden layer
+- $\beta_{m0}$, $\beta_{mk}$ — intercept and weights of output unit $m$
+- $p_m(x)$ — probability of class $m$ at $x$
+- Softmax: every $p_m(x)$ is positive, and they add to 1
+:::
+
+::: notes
+For a response with M classes the output layer has M units, one per class, each a linear combination of the last hidden layer's activations. M is the number of classes, indexed m; the later classification lectures call it K, but in these lectures K is the number of hidden units. A_1, ..., A_K are the activations of the last hidden layer, with K its number of units (K_H for H hidden layers). The function taking (f_1, ..., f_M) to (p_1, ..., p_M) is the softmax: every p_m(x) is positive and they add to 1. The model for the observations is Y_i given x_i categorical with probabilities p_1(x_i), ..., p_M(x_i). Adding the same number c to every f_m multiplies the numerator and the denominator by e^c and changes no probability, so only the differences f_m - f_m' are determined by the data. If Two classes is dropped, say, for the objective to show that with M = 2 the softmax is the logistic output: with M = 2, dividing the numerator and denominator by e^f_2 shows p_2(x) is the logistic function of f_2(x) - f_1(x); since only the difference is determined, set f_1(x) = 0, and p_2(x) = e^f(x) / (1 + e^f(x)) with f = f_2, the first lecture's output layer: the logistic output is the softmax with M = 2 and one output unit fixed at 0, which is why the two-class networks had one output.
+:::
+
+## Two classes
+
+::: {style="font-size: 0.8em"}
+$$
+p_2(x) = \frac{e^{f_2(x)}}{e^{f_1(x)} + e^{f_2(x)}}
+= \frac{1}{1 + e^{-\left[f_2(x) - f_1(x)\right]}},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- The logistic function of $f_2(x) - f_1(x)$
+- Only the difference is determined: set $f_1(x) = 0$, so $f = f_2$
+- The first lecture's output layer: the softmax with $M = 2$ and one output unit fixed at 0
+:::
+
+::: notes
+With M = 2, dividing the numerator and denominator by e^f_2(x) gives the display, the logistic function of f_2(x) - f_1(x). Since only the difference is determined, set f_1(x) = 0: then p_2(x) = e^f(x) / (1 + e^f(x)) with f = f_2, the first lecture's output layer. The logistic output is the softmax with M = 2 and one output unit fixed at 0, which is why the two-class networks had one output. If this slide is dropped, say these sentences on Softmax function.
+:::
+
+## Multi-class log loss
+
+::: {style="font-size: 0.8em"}
+$$
+L_i(\theta) = -\sum_{m=1}^M y_{im}\log p_m(x_i),
+\qquad
+L(\theta) = -\frac1n\sum_{i=1}^n\sum_{m=1}^M y_{im}\log p_m(x_i),
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $y_{im} = \mathrm{I}(y_i = m)$ — one-hot coding: 1 for observation $i$'s class, 0 for the others
+- $L_i(\theta)$ — minus the log of the probability of the observed class
+:::
+
+::: notes
+With y_im = I(y_i = m), 1 for observation i's class and 0 for the others (one-hot coding), the per-observation loss is minus the log of the probability of the observed class, and L is its mean: the log loss of the classification lecture, with M for its C and y_im for I(y_i = c).
+:::
+
+## Multi-class log loss: gradient
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+L_i &= -\sum_{m=1}^M y_{im}f_{im} + \log\sum_{m'=1}^M e^{f_{im'}}, \\
+\frac{\partial L_i}{\partial f_{im}} &= -y_{im} +
+\frac{e^{f_{im}}}{\sum_{m'}e^{f_{im'}}} = \widehat p_{im} - y_{im},
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $f_{im} = f_m(x_i)$ — output unit $m$ for observation $i$
+- $\widehat p_{im} = p_m(x_i)$ — its probability of class $m$ at the current weights
+- $\boldsymbol{\Delta}^{(H+1)} = \widehat{\mathbf{P}} - \mathbf{Y}$ — $n \times M$ probabilities minus one-hot responses
+- The rest of backpropagation is unchanged
+:::
+
+::: notes
+Writing log p_m = f_m - log of the sum of e^f_m' and using the sum over m of y_im = 1 gives the first line, and differentiating it gives the second: the output error is again the probability minus the response, now one per class. In matrices, Delta^(H+1) = P-hat - Y, the n x M matrices of probabilities and one-hot responses. The rest of backpropagation is unchanged.
+:::
+
+## Fit
+
+::: {.code-med}
+```r
+# Standardize with the training scats' means and standard deviations.
+measurements <- c("Length", "Diameter", "Mass", "d13C", "d15N", "CN")
+center_scat <- colMeans(scat_train[measurements])
+s_scat <- sapply(scat_train[measurements], sd)
+scat_train[measurements] <- scale(scat_train[measurements], center_scat,
+                                  s_scat)
+scat_test[measurements] <- scale(scat_test[measurements], center_scat,
+                                 s_scat)
+
+# Three hidden units; a three-level factor response gives a softmax output.
+set.seed(seed)
+scat_fit <- nnet(Species ~ ., data = scat_train, size = 3, decay = 0.1,
+                 maxit = 2000, trace = FALSE)
+scat_fit
+```
+
+```
+a 6-3-3 network with 33 weights
+inputs: Length Diameter Mass d13C d15N CN 
+output(s): Species 
+options were - softmax modelling  decay=0.1
+```
+:::
+
+::: notes
+nnet() fits a softmax output when the response is a factor with three or more levels. With size = 3 hidden units and weight decay decay = 0.1, chosen in advance rather than tuned for these few scats, on the six measurements standardized with the training scats' means and standard deviations. The network is 6-3-3: p = 6 inputs, K = 3 hidden units, and M = 3 output units, so K(p + 1) + M(K + 1) = 33 weights.
+:::
+
+## Fit: probabilities
+
+```r
+# Probabilities of the three species for the first three test scats.
+round(head(predict(scat_fit, scat_test), 3), 3)
+```
+
+```
+  bobcat coyote gray_fox
+1  0.717  0.274    0.009
+2  0.364  0.625    0.011
+3  0.462  0.425    0.113
+```
+
+::: notes
+Each test scat gets 3 probabilities that add to 1, here the first three test scats.
+:::
+
+## Fit: confusion matrix
+
+```r
+# Test confusion matrix and error rate.
+scat_class <- predict(scat_fit, scat_test, type = "class")
+table(Predicted = scat_class, Observed = scat_test$Species)
+mean(scat_class != scat_test$Species)
+```
+
+```
+          Observed
+Predicted  bobcat coyote gray_fox
+  bobcat       18      1        3
+  coyote        1      5        0
+  gray_fox      2      1        3
+[1] 0.2352941
+```
+
+::: notes
+A scat is classified to the class with the largest probability. On the 34 test scats the network misclassifies 23.5%, against 38.2% for calling every scat a bobcat. With 34 test scats the standard error of that rate is about 7 percentage points.
+:::
+
+# Comparison
+
+::: notes
+The data are the cells again, now with all 56 of the study's measurements as explanatory variables, the same training cells and test cells.
+:::
+
+## Classifiers
+
+::: {style="font-size: 0.7em"}
+56 measurements; each tuning parameter chosen by 10-fold cross-validation, the same folds
+:::
+
+::: {style="font-size: 0.7em"}
+- Logistic regression: every feature linear
+- Lasso: penalty $\lambda\sum_j|\beta_j|$, `glmnet::cv.glmnet()`
+- Random forest: `randomForest()` defaults, not tuned
+- Support vector machine: radial kernel, `cost` from 0.1, 1, 10
+- Single-layer network: `nnet()`, $K$ from 2, 5, 10; weight decay $\lambda$ from 0.1, 1, 10
+- Two-layer network: $K_1 = 6$, $K_2 = 4$; weight decay $\lambda$ from 0.1, 1, 10
+:::
+
+::: notes
+Each measurement that is positive and spans more than a factor of 10 among the training cells enters as its base-10 logarithm, the rest as recorded; every feature is then standardized with the training cells' means and standard deviations. Of the 56 measurements, 34 are logged. The lasso is logistic regression with the penalty lambda times the sum of the absolute values of the beta_j, glmnet::cv.glmnet() choosing lambda by log loss; the support vector machine's cost is chosen by error rate, the networks' K and weight decay by log loss. The lasso's lambda and the networks' weight decay are on different scales and are not compared. To keep the computing time down, each network setting is fit from one start per fold, and the two-layer network takes 500 steps per fit, a fixed budget that acts as early stopping. The chosen networks are refit to all the training cells as the best of three starts. The tuned single-layer network has K = 2, the smallest value tried. The chosen settings, from the chapter's printout: the support vector machine's cost 1, the single-layer network's K = 2 with weight decay 1, and the two-layer network's weight decay 1.
+:::
+
+## Results
+
+::: {.auto-table}
+|Classifier                        | CV error rate (%)| CV log loss| Test error rate (%)| Test log loss| Time (s)|
+|:---------------------------------|-----------------:|-----------:|-------------------:|-------------:|--------:|
+|Logistic regression               |              19.4|       0.441|                18.6|         0.407|      0.3|
+|Lasso                             |              19.2|       0.414|                19.0|         0.413|      1.8|
+|Random forest                     |              16.4|       0.390|                18.1|         0.387|      9.6|
+|Support vector machine            |              19.0|     &mdash;|                18.0|       &mdash;|      2.7|
+|Single-layer network, K = 2       |              18.6|       0.406|                18.3|         0.394|     33.6|
+|Two-layer network, K1 = 6, K2 = 4 |              19.3|       0.414|                17.4|         0.400|     27.4|
+:::
+
+::: notes
+Each classifier is evaluated twice, as in the support vector classifier lecture: by 10-fold cross-validation on the training cells and by the 1,010 test cells, with the error rate and the log loss in each. The support vector machine gives a class and no probability, so it has no log loss (the dashes). The cross-validation estimates of the tuned classifiers are those of the chosen setting, from the same folds that chose it, and so favorable to them. The time is the elapsed seconds of the cross-validation, over every setting tried, on the computer that rendered the chapter. Some logged measurements are exact sums of others, so glm() gives no estimate for 6 features; that does not change its probabilities. In one of the ten cross-validation fits of logistic regression, glm() warns that some fitted probabilities are numerically 0 or 1, because that fold's training cells are nearly separated by the features; the warning is muffled in the code, and every held-out probability stays strictly between 0 and 1, from 5.5 x 10^-6 to 1 - 1.0 x 10^-7, so the log loss is finite.
+:::
+
+## Results: standard errors
+
+::: {style="font-size: 0.7em"}
+Paired on the same test cells:
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Test error rate, 17.4% to 19.0%: every classifier within two standard errors of the smallest
+- Test log loss above the random forest's, in standard errors: lasso 2.6, logistic regression 1.6, two-layer network 1.2, single-layer network 0.8
+- Only the lasso is more than two standard errors worse
+:::
+
+::: notes
+The test error rates run from 17.4% to 19.0%, against 34.3% for classifying every cell PS. The two-layer network with all the measurements has the smallest, but paired on the same test cells, every other classifier's test error rate is within two standard errors of it, and cross-validation ranks the classifiers differently: the random forest has the smallest cross-validation error rate, and the two-layer network is fifth of six. Differences in error rate of this size are more than these 1,010 test cells and ten folds can resolve. The log loss separates more. The random forest has the smallest log loss both in cross-validation and on the test cells, where the test log losses run from 0.387 to 0.413. Paired on the test cells, the other classifiers' test log losses are larger than the random forest's by these numbers of standard errors: lasso 2.6, logistic regression 1.6, two-layer network 1.2 and single-layer network 0.8. Only the lasso is more than two standard errors worse.
+:::
+
+## Results: reading
+
+::: {.incremental style="font-size: 0.7em"}
+- On this one dataset, with these lightly tuned networks, neither network is clearly better than the methods the course already had
+- It shows how these classifiers do on these cells, not how they rank on tabular data in general
+:::
+
+::: notes
+The lasso keeps 27 of the 56 features and gives a model that can be read; the random forest needs no standardization and was not tuned here; each took less time than either network's cross-validation, which fit 90 single-layer and 30 two-layer networks. A comparison like this shows how these classifiers do on these cells; it does not show how they rank on tabular data in general, and more tuning or a different architecture could change the networks' rows. It agrees with common experience that on a few dozen measurements in columns, with no order or neighborhood among them, trees and penalized regression are hard to beat, and that networks pay off when the features are hard to engineer and there are many observations to learn them from, as in images, sound and text, the next lecture's subject.
+:::
+
+## Conclusion
+
+- Hidden layers build features of features
+- Backpropagation passes the output error back through the weights and slopes $g'$, for any number of layers
+- A wider single layer can match a deeper one on a few inputs
+- A sigmoid's slope is at most $\tfrac14$: gradients vanish in deep networks, and ReLU reduces the shrinkage
+- Softmax gives $M$ classes one output each; the output error is still $\widehat p - y$
+- Compare a network with other classifiers by cross-validation and test error: on tabular data it need not win
+
+::: notes
+A multilayer neural network stacks hidden layers: each layer's units apply the activation function to linear combinations of the previous layer's activations, and the output layer combines the last hidden layer's. With two hidden layers of K_1 and K_2 units on p inputs it has K_1(p + 1) + K_2(K_1 + 1) + K_2 + 1 weights, the middle term a product because every unit of one layer feeds every unit of the next. In matrices the forward pass is Z^(l) = A^(l-1) W^(l)T and A^(l) = [1, g(Z^(l))], layer by layer. Backpropagation computes the gradient for any number of layers: the output error is the probability minus the response, each hidden layer's errors are the next layer's errors passed back through its weights and multiplied by the slopes g', and each layer's gradient is its errors times the activations that feed it. A numerical gradient checks it, and gradient descent with an adaptive learning rate, weight decay and several random starts fits it. Deeper layers build features of features. On a few inputs, a wider single layer with about the same number of weights can do as well as a deeper network. Because each layer multiplies the error by the slopes of its units, and a sigmoid's slope is at most 1/4, the gradient of the first layers of a deep sigmoid network can vanish; the ReLU, with slope 1 on active units, reduces that. For M classes, the output layer has one unit per class and the softmax turns their outputs into probabilities; with M = 2 it is the logistic output. The multi-class log loss has output errors p-hat_im - y_im, so backpropagation is unchanged. A network is one flexible classifier among several, compared with logistic regression, the lasso, random forests and support vector machines by cross-validation and test error rate and log loss, with paired standard errors to say which differences the data can resolve; on tabular data it need not do better than them.
+
+The next lecture, an overview of deep learning that is not examined on the final, describes the networks behind images and sequences at a high level: convolutional networks, which share weights across the positions of an image, and recurrent networks for sequences such as text.
+:::

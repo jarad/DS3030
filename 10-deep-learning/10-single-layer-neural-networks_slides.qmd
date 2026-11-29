@@ -1,0 +1,633 @@
+---
+title: "Single-Layer Neural Networks"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.square-tabs img { max-height: 460px; }
+        .reveal .panel-tabset .tab-content.tall-tabs img { max-height: 560px; }
+        .reveal .panel-tabset .tab-content.mid-tabs img { max-height: 520px; }
+        .reveal .panel-tabset .tab-content.fig-tabs img { max-height: 530px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal .columns .panel-tabset .tab-content img { max-width: 100%; height: auto; max-height: 400px; }
+        .reveal .columns pre { margin: 0; }
+        .reveal .columns pre code { max-height: none; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-small pre { font-size: 0.42em; }
+        .reveal .code-wrap pre, .reveal .code-wrap pre code { white-space: pre-wrap; }
+        .reveal .auto-table table { width: auto; margin: 0 auto; }
+        .reveal .auto-table table col { width: auto !important; }
+        .reveal .auto-table th:first-child, .reveal .auto-table td:first-child { white-space: nowrap; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 10-deep-learning/10-single-layer-neural-networks.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column width="50%"}
+- Cell segmentation
+  - Cells
+  - Features
+  - Linear boundary
+- Single-layer network
+  - Model
+  - Loss
+  - Fit
+  - Parameter count
+:::
+::: {.column width="50%"}
+- Hidden units
+  - Steps
+  - Activation functions
+  - Output layer
+  - Output estimates
+  - Learned features
+  - Other features
+- Flexibility
+  - Boundaries
+  - Test error
+:::
+:::
+
+::: notes
+Distilled from the chapter's five learning objectives: the single-layer neural network, its symbols and its number of parameters, K(p + 2) + 1; the hidden units as features learned from the data, compared with basis functions chosen by hand, kernels and trees, and logistic regression as the network without hidden units; the sigmoid, hyperbolic tangent and ReLU activation functions, why the activation must be nonlinear, and the output layer for a two-class response and for a quantitative response; fitting a single-layer network to standardized inputs with nnet() and interpreting the fitted hidden units and the output estimates, intercept first; and how the number of hidden units K controls flexibility, evaluated against logistic regression by training and test error rate. The agenda is in the order of the deck, which follows the chapter, and names every part and subsection the deck spends slides on. It has no line to skip when an optional slide is dropped, since each of the three optional slides sits in a subsection that keeps a core slide. The collapsed Code callouts, the For example callout and the Beyond this course callout are not in the deck; the chapter's repeats of the cells' figure (under Single-layer network, and the first tab of Boundaries) are not repeated, and Standardization has no slide of its own (its reasoning is in the notes of Features and of Fit).
+
+This is the first of five lectures on neural networks, and it is examined on the final. It builds a neural network with one hidden layer out of two things the course already has: logistic regression and features built from the explanatory variables. The reading is ISLR2 Section 10.1.
+
+Timing: one 50-minute period on Mon 2026-11-30. The core slides, the agenda and 22 content slides, come to 45.0 minutes. The three optional slides add 5.0 minutes, 50.0 in all. They are in the drop order, the first to drop first: Learned features: check (1.5 minutes), Linear boundary: fit (1.5) and Output estimates: along intensity (2). Teach the core in the order of the deck and add the optional slides only if time is left (the core leaves 5 minutes of slack, which the optional slides would fill exactly); each affected slide's notes say what to say if it is dropped. The next lecture, fitting neural networks, opens the minimization this lecture left to nnet().
+:::
+
+# Cell segmentation
+
+::: notes
+Question: segmenting a cell in an image means finding the cell's outline before measuring it, and some cells are segmented poorly. Can two of the image measurements tell whether a cell was segmented well?
+:::
+
+## Cells
+
+::: {style="font-size: 0.7em"}
+- Response: `class`, segmentation (`WS`, well segmented: $y = 1$; `PS`, poorly segmented)
+- Explanatory variables ($p = 2$):
+  - `volume` (`eq_ellipse_prolate_vol_ch_1`)
+  - `intensity` (`total_inten_ch_2`)
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- Training cells: 1,009 (636 `PS`, 373 `WS`)
+- Test cells: 1,010
+:::
+
+::: notes
+modeldata::cells comes from a study (Hill, LaPan, Li, and Haney, 2007, BMC Bioinformatics) that developed models to predict which cells in a high-content screen were well segmented. It holds 2,019 cells, each in class PS, poorly segmented, or WS, well segmented. The observations are cells, and the study's own split, the column case, gives the training cells and the test cells. Of the package's 56 measurements this lecture uses two explanatory variables: volume, the measurement eq_ellipse_prolate_vol_ch_1 (by its name, an equivalent prolate ellipsoid volume computed from channel 1), and intensity, the measurement total_inten_ch_2 (by its name, the total intensity in channel 2; the package adds 1 to it, so that a value of 0 can be logged). The class coded y_i = 1 is WS, the second level of the factor. The study's split gives 1,009 training cells and 1,010 test cells.
+:::
+
+## Cells: plot
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/cell-figure-1.png){height=560}
+
+::: notes
+The well-segmented cells (triangles) sit in a narrow band of high intensity, from about 30,000 up to 270,000. Below 30,000 almost every cell is poorly segmented: 3.5% of those training cells are WS, against 54.2% above it. The two classes overlap inside the band, so no line or band separates them perfectly. The axes are the base-10 logs of the two measurements, labeled in the original units, and drawn so that one standard deviation of each log has the same length.
+:::
+
+## Features
+
+::: {style="font-size: 0.7em"}
+- Inputs: base-10 logs, standardized with the training cells' means and standard deviations
+  - $x_1$ from `volume`
+  - $x_2$ from `intensity`
+- Test cells: the training cells' means and standard deviations
+:::
+
+::: notes
+Both explanatory variables are right-skewed: among the training cells the largest volume is about 100 times the smallest, and the largest intensity about 400,000 times the smallest. The features that enter every model in this lecture are therefore their base-10 logarithms, standardized with the training cells' means and standard deviations: x_1 from volume and x_2 from intensity. A network calls the features that enter it its inputs. Why standardize: nnet() draws its starting weights uniformly from -0.7 to 0.7 (its argument rang). On an input measured in tens of thousands, such as intensity unlogged, a weight of that size makes w_k0 + the sum of w_kj x_j huge, the activation (the sigmoid, below) is flat there, at 0 or 1, and the minimization barely moves. On standardized inputs the starting combinations are of order 1, where the sigmoid is steep. Standardizing also puts every weight w_kj on the same scale, per standard deviation of its input, which matters when the weights are penalized (a later lecture). The test cells are standardized with the training cells' means and standard deviations.
+:::
+
+## Linear boundary: fit
+
+```r
+# Logistic regression on the two inputs; WS is the modeled class.
+logistic_fit <- glm(class ~ x1 + x2, data = train, family = binomial)
+coef(logistic_fit)
+
+# Test error rate, classifying at probability 0.5.
+p_logistic <- predict(logistic_fit, test, type = "response")
+mean(if_else(p_logistic > 0.5, "WS", "PS") != test$class)
+```
+
+```
+(Intercept)          x1          x2 
+ -1.3132410  -0.1718529   2.5055267 
+[1] 0.2782178
+```
+
+::: notes
+Logistic regression on the two features draws a line. This is its fit to the training cells, and its test error rate, classifying at probability 0.5; WS is the modeled class. The numbers it prints return in the Test error table and on the slide Other features: no hidden units. If this slide is dropped, say on Linear boundary the sentences in the notes of Linear boundary: logistic regression on the two features draws a line, its test error rate is 27.8%, against 34.3% for classifying every test cell PS, and its estimates are the glm row on Other features: no hidden units.
+:::
+
+## Linear boundary
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/logistic-figure-1.png){height=560}
+
+::: notes
+Logistic regression on the two features draws a line; WS is the modeled class, classified at probability 0.5, and the estimates are -1.3132410 for the intercept, -0.1718529 for x1 and 2.5055267 for x2 (the glm row on Other features: no hidden units; the call is on Linear boundary: fit, if it is taught). The shaded region is classified WS, and the black line is the boundary, where the estimated probability is 0.5. The line runs through the lower part of the band, so the well-segmented cells below it are misclassified, and everything above it is classified WS, however bright or large. Its test error rate is 27.8%, against 34.3% for classifying every test cell PS. This is the model the network has to beat.
+:::
+
+# Single-layer network
+
+::: notes
+This lecture builds a neural network with one hidden layer out of two things the course already has: logistic regression and features built from the explanatory variables. The diagram behind the name has three layers: the p inputs, the K hidden units (the hidden layer), each computing A_k from all the inputs, and the output, computing f(x) from all the A_k.
+:::
+
+## Model
+
+::: {style="font-size: 0.8em"}
+$$
+f(x) = \beta_0 + \sum_{k=1}^K \beta_k A_k,
+\qquad
+A_k = h_k(x) = g\left(w_{k0} + \sum_{j=1}^p w_{kj}x_j\right),
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $x = (x_1, \ldots, x_p)$ — the $p$ inputs
+- $K$ — number of hidden units
+- $w_{k0}$; $w_{k1}, \ldots, w_{kp}$ — intercept and weights of hidden unit $k$
+- $g$ — activation function, a fixed nonlinear function of one number
+- $A_k$ — activation of hidden unit $k$ at $x$
+- $\beta_0$; $\beta_1, \ldots, \beta_K$ — intercept and weights of the output
+- All the $w_{kj}$ and $\beta_k$ together — the network's weights
+:::
+
+::: notes
+A single-layer neural network with K hidden units models a function of p inputs as the display. The x = (x_1, ..., x_p) is a value of the p inputs; a single subscript j on a generic point x names its jth coordinate, as in the support vector chapters, and observation i's coordinates are always x_ij. K is the number of hidden units (the textbook's symbol; not the number of classes of the classification lectures, which two classes do not need, nor the number of neighbors in KNN). The w_k0 and w_k1, ..., w_kp are the intercept and the weights of hidden unit k. The g is the activation function, a fixed nonlinear function of one number (not the link function of the generalized linear models lecture). The A_k is the activation of hidden unit k at x. The beta_0 and beta_1, ..., beta_K are the intercept and the weights of the output. All of the w_kj and beta_k are parameters, estimated from the training data; together they are the network's weights.
+:::
+
+## Model: probability
+
+::: {style="font-size: 0.7em"}
+Two classes:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+Y_i \mid x_i \stackrel{ind}{\sim} \text{Bernoulli}\left[p(x_i)\right],
+\qquad
+p(x) = \Pr(Y = 1 \mid x) = \frac{e^{f(x)}}{1 + e^{f(x)}},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $p(x)$ — probability that a cell with inputs $x$ is well segmented
+- $p = 2$ for the cells: the inputs are $x_1$ and $x_2$
+:::
+
+::: notes
+For the cells, p = 2: the inputs are the features x_1 and x_2. With two classes, the model for the observations is the display, where p(x) is the probability that a cell with inputs x is well segmented. The bare p is the number of inputs; p(x), with its argument, is the probability, as in the logistic regression lectures.
+:::
+
+## Loss
+
+::: {style="font-size: 0.8em"}
+$$
+-\ell = -\sum_{i=1}^n\left\{y_i\log p(x_i) + (1 - y_i)
+\log\left[1 - p(x_i)\right]\right\},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Negative log-likelihood of the Bernoulli model: $n$ times the training log loss
+- No closed-form minimizer; can have several local minima
+- Quantitative response: residual sum of squares, $\sum_i\left[y_i - f(x_i)\right]^2$
+:::
+
+::: notes
+For two classes the weights are estimated by minimizing the negative log-likelihood of the Bernoulli model, the display, which is n times the training log loss, as in logistic regression; for a quantitative response the loss is the residual sum of squares. p(x_i) depends on all K(p + 1) + K + 1 weights, nonlinearly, and the negative log-likelihood has no closed-form minimizer and can have several local minima. nnet() minimizes it numerically, starting from random weights. How the minimization works, and what the starting weights do to it, is the next lecture.
+:::
+
+## Fit
+
+```r
+# A single-layer network with K = 3 hidden units, from random weights.
+set.seed(seed)
+fit <- nnet(class ~ x1 + x2, data = train, size = 3, maxit = 2000,
+            trace = FALSE)
+summary(fit)
+```
+
+```
+a 2-3-1 network with 13 weights
+options were - entropy fitting 
+  b->h1  i1->h1  i2->h1 
+  -4.44    0.41   12.12 
+  b->h2  i1->h2  i2->h2 
+   0.99   -0.21   -3.95 
+  b->h3  i1->h3  i2->h3 
+  28.84   36.14 -318.89 
+   b->o   h1->o   h2->o   h3->o 
+  -6.80    6.50    7.53   -4.43 
+```
+
+::: {style="font-size: 0.7em; margin-top: 0.5em"}
+- `b->h1`: $\widehat w_{10}$; `i1->h1`, `i2->h1`: $\widehat w_{11}$, $\widehat w_{12}$
+- `b->o`: $\widehat\beta_0$; `h1->o` to `h3->o`: $\widehat\beta_1$ to $\widehat\beta_3$
+:::
+
+::: notes
+nnet() takes a formula, like glm(). With a two-level factor response it models the probability of the second level, WS, with the logistic output and the negative log-likelihood above (its entropy fitting). size is K; maxit raises the limit on the number of iterations from its default of 100 so that the minimization finishes; trace = FALSE silences the progress report. The first line of the printout says the network is 2-3-1: p = 2 inputs, K = 3 hidden units, one output, with 13 weights. Each row of weights is one unit: b->h1 is w-hat_10, i1->h1 and i2->h1 are w-hat_11 and w-hat_12, and the last row is the output, b->o for beta-hat_0 and h1->o to h3->o for beta-hat_1 to beta-hat_3. (nnet() writes b for bias, the machine learning word for an intercept; these notes use intercept.) The inputs are standardized, for the reason in the notes of Features. The seed is 20261120, the date the chapter was created, set in the chapter's first open chunk and before every fit that starts from random weights.
+:::
+
+## Parameter count
+
+::: {style="font-size: 0.7em"}
+Hidden unit: $p + 1$ weights; output: $K + 1$ weights
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+K(p + 1) + K + 1 = K(p + 2) + 1,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Cells: $3(2 + 2) + 1 = 13$
+- Logistic regression on the same inputs: $p + 1 = 3$
+:::
+
+::: notes
+Each hidden unit has an intercept and one weight per input, p + 1 weights, and the output has an intercept and one weight per hidden unit, K + 1. The total is the display, 3(2 + 2) + 1 = 13 for the cells. Every hidden unit costs p + 2 parameters. Logistic regression on the same inputs has p + 1 = 3. This derivation is an assessed result: the learning objective says derive.
+:::
+
+# Hidden units
+
+::: notes
+The tabs show the training cells with the activation of each fitted hidden unit, shaded from white (A-hat_k = 0) to grey (A-hat_k = 1), with a dashed line where A-hat_k = 0.5; the last tab shades the estimated probability p-hat(x) the same way and draws the boundary p-hat(x) = 0.5.
+:::
+
+## Hidden units
+
+::: {.panel-tabset .fig-tabs}
+
+### $\widehat A_1$
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/hidden-1-figure-1.png)
+
+### $\widehat A_2$
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/hidden-2-figure-1.png)
+
+### $\widehat A_3$
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/hidden-3-figure-1.png)
+
+### $\widehat p(x)$
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/hidden-output-figure-1.png)
+
+:::
+
+::: notes
+The tabs show the training cells with the activation of each fitted hidden unit of the K = 3 network, shaded from white (A-hat_k = 0) to grey (A-hat_k = 1), with a dashed line where A-hat_k = 0.5; the last tab shades the estimated probability p-hat(x) the same way and draws the boundary p-hat(x) = 0.5. Each A-hat_k is a smooth step across a line, and the three lines run across the intensity axis, tilted a little with volume. The last tab's boundary encloses a band, tilted with volume. The network misclassifies 23.3% of the training cells and 23.7% of the test cells, against 27.8% for logistic regression (the Test error table has them).
+:::
+
+## Steps
+
+::: {style="font-size: 0.7em"}
+$A_k$ goes from 0.12 to 0.88 over $4/\|w_k\|$ standard deviations across its line:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\|w_k\| = \left(w_{k1}^2 + w_{k2}^2\right)^{1/2}
+$$
+:::
+
+::: {style="font-size: 0.7em"}
+At the training cells' median volume, 232:
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\widehat A_1$ rises to 1 as intensity rises past 45,000, over 0.33 standard deviations across its line
+- $\widehat A_2$ falls to 0 as intensity rises past 36,000, over 1.01 standard deviations across its line
+- $\widehat A_3$ falls to 0 as intensity rises past 25,000, over 0.012 standard deviations across its line
+:::
+
+::: notes
+Each A-hat_k in the tabs is a smooth step across a line. That follows from the form of h_k, a linear combination of the inputs passed through g: with the sigmoid activation that nnet() uses (defined on the next slides), A_k is constant along each line w_k0 + w_k1 x_1 + w_k2 x_2 = c, equal to 0.5 on the line where the combination is 0, and it rises toward 1 on one side and falls toward 0 on the other. The direction of the step is (w_k1, w_k2), and its steepness grows with the norm of w_k, the square root of w_k1 squared plus w_k2 squared: A_k goes from 0.12 to 0.88 as the combination goes from -2 to 2, a distance of 4 over the norm of w_k standard deviations across the line. All three fitted lines run across the intensity axis, tilted a little with volume. The step of A-hat_2 is a gradual one, over 1.01 standard deviations, and the step of A-hat_3 is nearly a hard step. The step of A-hat_3 is that sharp because nothing in the negative log-likelihood stops its weights from growing: the norm of w-hat_3 is 321. A penalty on the size of the weights, as in ridge regression, is the next lecture's remedy.
+:::
+
+## Activation functions
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/activation-figure-1.png){height=440}
+
+::: notes
+The figure plots three activation functions against z, the linear combination w_k0 + the sum of w_kj x_j a hidden unit computes. The next slide defines them. nnet()'s hidden units use the sigmoid, so each fitted A-hat_k in the tabs is the sigmoid along the direction (w-hat_k1, w-hat_k2).
+:::
+
+## Activation functions: definitions
+
+::: {style="font-size: 0.7em"}
+Sigmoid, from 0 to 1:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+g(z) = e^z/\left(1 + e^z\right) = 1/\left(1 + e^{-z}\right)
+$$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+Hyperbolic tangent, from $-1$ to 1:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+g(z) = \tanh(z) = \left(e^z - e^{-z}\right)/\left(e^z + e^{-z}\right)
+= 2/\left(1 + e^{-2z}\right) - 1
+$$
+:::
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+ReLU (rectified linear unit):
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+g(z) = (z)_+ = \max(0, z)
+$$
+:::
+:::
+
+::: notes
+The sigmoid is the logistic function of the logistic regression lectures, from 0 to 1; nnet()'s hidden units use it. The hyperbolic tangent is a sigmoid stretched to run from -1 to 1. The ReLU, as in the lasso lecture, is 0 for negative z and z itself for positive z. It is the usual choice in large networks, where it is fast to compute and its slope does not vanish for large z.
+:::
+
+## Activation functions: nonlinear
+
+::: {style="font-size: 0.7em"}
+With $g(z) = z$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+f(x) &= \beta_0 + \sum_{k=1}^K\beta_k\left(w_{k0} + \sum_{j=1}^p
+w_{kj}x_j\right) \\
+&= \left(\beta_0 + \sum_{k=1}^K\beta_kw_{k0}\right)
++ \sum_{j=1}^p\left(\sum_{k=1}^K\beta_kw_{kj}\right)x_j,
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\beta_0 + \sum_k\beta_kw_{k0}$ — intercept
+- $\sum_k\beta_kw_{kj}$ — slope of $x_j$
+- A linear function of the inputs: the hidden layer adds parameters and no flexibility
+:::
+
+::: notes
+The activation must be nonlinear. With g(z) = z, the network is a linear function of the inputs with the intercept and slopes in the legend: the hidden layer adds parameters and no flexibility. On the cells, the three fitted units would then add up to a single line, the boundary logistic regression already drew. (The chapter writes the display on one line; the slide breaks it before the second equals sign.)
+:::
+
+## Output layer
+
+::: {style="font-size: 0.7em"}
+Two classes: $f(x)$ is on the log-odds scale
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+p(x) = e^{f(x)}/\left(1 + e^{f(x)}\right)
+$$
+:::
+
+::: {style="font-size: 0.7em"}
+- `WS` when $\widehat p(x) > 0.5$, that is, when $\widehat f(x) > 0$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+Quantitative response: the output is $f(x)$ itself
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+E[Y \mid x] &= f(x), \\
+Y_i &= f(x_i) + \epsilon_i
+\quad\text{with}\quad
+\epsilon_i \stackrel{ind}{\sim} N\left(0, \sigma^2\right),
+\end{aligned}
+$$
+:::
+
+::: {style="font-size: 0.7em"}
+- $\sigma^2$ — error variance; minimizing the residual sum of squares is maximum likelihood
+- `nnet()`: `linout = TRUE`
+:::
+:::
+
+::: notes
+Two classes: the output f(x) is on the log-odds scale, and the logistic function turns it into the probability p(x) of the class coded 1, exactly as the linear predictor does in logistic regression. A new observation is classified WS when p-hat(x) > 0.5, that is, when f-hat(x) > 0. Quantitative response: the output is f(x) itself, the identity, modeling the mean as linear regression does, with Y_i = f(x_i) + epsilon_i and the epsilon_i independent N(0, sigma^2), under which minimizing the residual sum of squares is maximum likelihood (sigma^2 is the error variance). nnet() fits it with linout = TRUE (linear output). The hidden layer is unchanged; only the last step and the loss differ (the loss is the residual sum of squares, on the Loss slide).
+:::
+
+## Output estimates
+
+::: {.incremental style="font-size: 0.7em"}
+- $\widehat\beta_0 = -6.80$ — estimated log-odds of `WS` with every hidden unit off ($\widehat A_k = 0$)
+- $\widehat\beta_k$ — change in the estimated log-odds when unit $k$ turns fully on
+  - $\widehat\beta_1 = 6.50$, $\widehat\beta_2 = 7.53$, $\widehat\beta_3 = -4.43$
+:::
+
+::: notes
+The intercept comes first: beta-hat_0 = -6.80 is the estimated log-odds of WS when every hidden unit is off (A-hat_k = 0). Each beta-hat_k is the change in the estimated log-odds when unit k turns fully on: beta-hat_1 = 6.50, beta-hat_2 = 7.53, and beta-hat_3 = -4.43; they are the last row of the printout on Fit. Unlike a logistic regression estimate, beta-hat_k is not the change per unit of an input, because A-hat_k is not one: it is a feature the fit built. If Output estimates: along intensity is dropped, say: follow the median volume up the intensity axis. At intensity 1, A-hat_1 is about 0 and A-hat_2 and A-hat_3 are about 1, so f-hat(x) is about beta-hat_0 + beta-hat_2 + beta-hat_3 and p-hat(x) = 0.024. Above A-hat_1's step, A-hat_3 is off, A-hat_1 is on, and the gradual A-hat_2 is still partly on, and p-hat(x) peaks at 0.71 at intensity 69,000. At intensity 300,000 A-hat_2 has turned off too, f-hat(x) is about beta-hat_0 + beta-hat_1, and p-hat(x) has fallen to 0.45.
+:::
+
+## Output estimates: along intensity
+
+::: {style="font-size: 0.7em"}
+At the training cells' median volume, up the intensity axis:
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Intensity 1: $\widehat p(x) = 0.024$
+- Intensity 69,000: $\widehat p(x)$ peaks at 0.71
+- Intensity 300,000: $\widehat p(x) = 0.45$
+:::
+
+::: notes
+This follows the median volume, 232, up the intensity axis through the three steps of the Hidden units tabs: p-hat(x) is the last tab's shading along that line. At intensity 1, A-hat_1 is about 0 and A-hat_2 and A-hat_3 are about 1, so f-hat(x) is about beta-hat_0 + beta-hat_2 + beta-hat_3. Above A-hat_1's step, A-hat_3 is off, A-hat_1 is on, and the gradual A-hat_2 is still partly on, and p-hat(x) peaks at 0.71 at intensity 69,000. At intensity 300,000 A-hat_2 has turned off too, f-hat(x) is about beta-hat_0 + beta-hat_1, and p-hat(x) has fallen to 0.45. If this slide is dropped, say the three sentences in the notes of Output estimates.
+:::
+
+## Learned features
+
+::: {style="font-size: 0.7em"}
+Given the $A_k$, a logistic regression on $K$ features:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\log\left\{p(x)/\left[1 - p(x)\right]\right\} = \beta_0 + \sum_k\beta_kA_k
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $A_k = h_k(x)$ — a feature, entering linearly with weight $\beta_k$
+- Feature engineering: the $h_j$ fixed before the fit, only the $\beta_j$ estimated
+- Network: each $h_k$ has its own weights $w_{k0}, \ldots, w_{kp}$, estimated with the $\beta_k$; it learns its features
+:::
+
+::: notes
+Each A_k = h_k(x) is a feature, a function of the inputs that enters f(x) linearly with weight beta_k. Given the A_k, the model is a logistic regression on K features, the display. That is the model of the feature engineering lecture, with h_k in place of h_j, and one difference: there, the basis functions h_j were fixed before the fit (a square, a product), and only the beta_j were estimated. Here each h_k has its own weights w_k0, ..., w_kp, estimated together with the beta_k, so the network learns its features from the data. If Learned features: check is dropped, say: on the cells, refitting glm() with the three fitted activations of the training cells as features gives back the output estimates, because at the minimum of the negative log-likelihood the beta_k are the maximum likelihood estimates for those features; the printout's two rows agree to about the third decimal (nnet: -6.795821, 6.496299, 7.525850, -4.425467; glm: -6.796098, 6.496511, 7.526229, -4.425465).
+:::
+
+## Learned features: check
+
+```r
+# Logistic regression on the fitted activations as features.
+A_train <- activations(fit, train)
+output_glm <- glm(train$class ~ A_train, family = binomial)
+rbind(nnet = beta_hat, glm = coef(output_glm))
+```
+
+```
+     (Intercept) A_train1 A_train2  A_train3
+nnet   -6.795821 6.496299 7.525850 -4.425467
+glm    -6.796098 6.496511 7.526229 -4.425465
+```
+
+::: notes
+Logistic regression on the fitted activations as features: the glm() row is the maximum likelihood estimates for those three features, and it gives back the output estimates of the network, the nnet row, because at the minimum of the negative log-likelihood the beta_k are the maximum likelihood estimates for those features. activations() is the chapter's helper in a collapsed Code callout, and A_train holds the fitted activations of the training cells. If this slide is dropped, say the sentence in the notes of Learned features.
+:::
+
+## Other features
+
+::: {.incremental style="font-size: 0.7em"}
+- Basis functions chosen by hand: fixed before the fit
+- Kernels: inner product of enlarged features, never listed
+- Trees: indicators $\mathrm{I}(x \in R_\ell)$, found by greedy splits
+:::
+
+::: notes
+The course has built features three other ways. Basis functions chosen by hand (feature engineering): powers, products, indicators of bins; fixed before the fit, so the fit estimates only their weights. Kernels (support vector machines): a polynomial or radial kernel is the inner product of an enlarged set of features, fixed by the kernel and its tuning parameters, never listed. Trees: each leaf is an indicator feature of a rectangular region, and the regions are found from the data by greedy splits on one explanatory variable at a time. A network is closest to a tree in that its features are found from the data, and closest to basis functions in that its features are smooth functions of all the inputs. Unlike a tree's, its steps can face any direction, not only along an axis.
+:::
+
+## Other features: no hidden units
+
+::: {style="font-size: 0.7em"}
+Logistic regression is the network without hidden units, $K = 0$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+f(x) = \beta_0 + \sum_j\beta_jx_j
+$$
+:::
+
+```r
+# No hidden units, inputs connected straight to the output.
+set.seed(seed)
+fit_0 <- nnet(class ~ x1 + x2, data = train, size = 0, skip = TRUE,
+              trace = FALSE)
+rbind(nnet = fit_0$wts, glm = coef(logistic_fit))
+```
+
+```
+     (Intercept)         x1       x2
+nnet   -1.313241 -0.1718530 2.505526
+glm    -1.313241 -0.1718529 2.505527
+```
+
+::: notes
+With K = 0 and the inputs connected directly to the output, f(x) = beta_0 + the sum of beta_j x_j, the linear predictor of logistic regression. nnet() fits that network with size = 0 and skip = TRUE (skip-layer connections, from the inputs straight to the output), and on the cells its estimates are those of glm(): the two rows of the printout agree to about six decimals.
+:::
+
+# Flexibility
+
+::: notes
+The number of hidden units K controls the flexibility. The tabs show networks with K = 1, 3, 10 and 30 hidden units, each the best of 5 fits from random starting weights, by the minimized negative log-likelihood (different starts can stop at different local minima, the next lecture's subject); the K = 3 network is the fit of the Fit slide.
+:::
+
+## Boundaries
+
+::: {.panel-tabset .fig-tabs}
+
+### K = 1
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/size-1-figure-1.png)
+
+### K = 3
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/size-3-figure-1.png)
+
+### K = 10
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/size-10-figure-1.png)
+
+### K = 30
+
+![](../_freeze/10-deep-learning/10-single-layer-neural-networks/figure-html/size-30-figure-1.png)
+
+:::
+
+::: notes
+The tabs show the networks with K = 1, 3, 10 and 30 hidden units, each shading the region classified WS and drawing the boundary p-hat(x) = 0.5 (the chapter's first tab, the training cells alone, is not repeated). Each network is the best of 5 fits from random starting weights, by the minimized negative log-likelihood (different starts can stop at different local minima, the next lecture's subject); the K = 3 tab is the fit of the Fit slide. With K = 1 the boundary is a line: p-hat(x) is an increasing or decreasing function of the one hidden unit's linear combination, so p-hat(x) = 0.5 on a line. It differs from logistic regression's line: p-hat(x) runs only between e^(beta-hat_0) / (1 + e^(beta-hat_0)) = 0.034 and e^(beta-hat_0 + beta-hat_1) / (1 + e^(beta-hat_0 + beta-hat_1)) = 0.637 rather than from 0 to 1. With K = 3 the boundary encloses the band. With K = 10 and K = 30 the boundary bends around small groups of training cells and adds regions where there are few cells or none, including thin slivers where p-hat(x) only just reaches 0.5.
+:::
+
+## Test error
+
+::: {.auto-table}
+|Model               | Parameters| Training log loss| Training error rate| Test error rate|
+|:-------------------|----------:|-----------------:|-------------------:|---------------:|
+|Logistic regression |          3|             0.507|               28.0%|           27.8%|
+|Network, K = 1      |          5|             0.471|               24.7%|           25.4%|
+|Network, K = 3      |         13|             0.456|               23.3%|           23.7%|
+|Network, K = 10     |         41|             0.424|               22.6%|           25.0%|
+|Network, K = 30     |        121|             0.326|               16.6%|           28.8%|
+
+
+:::
+
+::: notes
+The training log loss falls as K grows, from 0.471 with K = 1 to 0.326 with K = 30. The test error rate does not follow. With 1,010 test cells, the standard error of a test error rate near 23.7% is the square root of e-hat (1 - e-hat) / n, 1.3 percentage points, with e-hat the error rate and n the number of test cells. The networks with K = 1, 3, and 10 differ by at most 1.8 percentage points, about 1.3 standard errors, too little for this one test split to rank them. The network with K = 30 is 5.1 percentage points worse than K = 3, about 4 standard errors, and worse than logistic regression's 27.8%: the overfitting of every flexible method in the course. K is a tuning parameter, and choosing it by cross-validation on the training cells, together with the penalty that controls flexibility without changing K, is for later lectures, which also compare networks with the course's other classifiers.
+:::
+
+## Conclusion
+
+- Hidden units are features learned from the data
+- With no hidden units, the network is logistic regression
+- The activation must be nonlinear
+- The output: a probability (two classes) or $f(x)$ itself
+- Standardize the inputs before fitting
+- $K$ sets the flexibility: choose it by cross-validation, not by training error
+
+::: notes
+A single-layer neural network models a function of p inputs as f(x) = beta_0 + the sum of beta_k A_k, where each hidden unit's activation A_k = g(w_k0 + the sum of w_kj x_j) is a nonlinear activation function of a linear combination of the inputs. The hidden units are features, like the basis functions of feature engineering, but their weights are estimated with the output's, so the network learns its features from the data instead of being given them; kernels fix the features in advance and trees learn indicator features of rectangles. With no hidden units and the inputs connected to the output, the network is logistic regression. It has K(p + 2) + 1 parameters. The activation must be nonlinear, or the network collapses to a linear model; the sigmoid, hyperbolic tangent and ReLU are the common choices, and with the sigmoid each hidden unit is a smooth step across a line in the inputs. For two classes the output passes f(x) through the logistic function to give a probability and the weights minimize the negative log-likelihood, n times the training log loss; for a quantitative response the output is f(x) itself and the loss is the residual sum of squares. Inputs are standardized before fitting. The number of hidden units sets the flexibility: few give a boundary close to a line, many fit the training data ever more closely and eventually overfit. K is therefore a tuning parameter, chosen by cross-validation on the training data, not by training error; a single test split, with its standard error, often cannot separate neighboring values of K.
+
+The next lecture, fitting neural networks, opens the minimization this lecture left to nnet(): gradient descent, backpropagation to compute the gradient, the role of the starting weights, and penalties on the weights.
+:::

@@ -1,0 +1,579 @@
+---
+title: "Deep Learning"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    auto-stretch: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.square-tabs img { max-height: 460px; }
+        .reveal .panel-tabset .tab-content.tall-tabs img { max-height: 560px; }
+        .reveal .panel-tabset .tab-content.mid-tabs img { max-height: 520px; }
+        .reveal .panel-tabset .tab-content.fig-tabs img { max-height: 550px; }
+        .reveal .panel-tabset .tab-content.wide-tabs img { max-height: 500px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal .columns .panel-tabset .tab-content img { max-width: 100%; height: auto; max-height: 400px; }
+        .reveal .columns pre { margin: 0; }
+        .reveal .columns pre code { max-height: none; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-small pre { font-size: 0.42em; }
+        .reveal .code-med pre { font-size: 0.5em; }
+        .reveal .code-small pre code, .reveal .code-med pre code { max-height: none !important; }
+        .reveal .code-wrap pre, .reveal .code-wrap pre code { white-space: pre-wrap; }
+        .reveal .auto-table table { width: auto; margin: 0 auto; }
+        .reveal .auto-table table col { width: auto !important; }
+        .reveal .auto-table th:first-child, .reveal .auto-table td:first-child { white-space: nowrap; }
+        .reveal .nowrap-table th, .reveal .nowrap-table td { white-space: nowrap; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 10-deep-learning/40-deep-learning.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Course networks
+- Three changes
+  - Depth
+  - Scale
+  - Learned representations
+- Convolutional networks
+  - Images
+  - Convolution
+  - Shared weights
+  - Pooling
+  - Stacked layers
+  - Learned filters
+:::
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Sequences
+  - Sequence data
+  - Fixed-length inputs
+  - Recurrent networks
+  - Attention
+- Representation learning
+  - Learned features
+  - Transfer learning
+- Practical issues
+  - Overfitting
+  - Regularization
+  - Simpler methods
+:::
+:::
+
+::: {style="font-size: 0.6em"}
+An overview: not on the final exam
+:::
+
+::: notes
+Distilled from the chapter's five learning objectives: what deep learning adds to the networks of the previous lectures (depth, scale, and representations learned from raw inputs), as extensions of features, flexibility, and regularization; the convolution with its shared weights, pooling, and stacked layers; why a fully connected network does not suit sequences, and the recurrent idea of reusing the same weights at every step; representation learning and transfer learning, compared with hand-built features, principal components, and kernels; and how overfitting, regularization, held-out tuning, and simpler methods carry over to deep networks. The agenda is in the order of the deck, which follows the chapter, and names every part and subsection the deck spends slides on. The four optional slides sit in subsections that keep a core slide (Convolution, Pooling) or beside core subsections (Connections, beside Learned features and Transfer learning), and none has an agenda line of its own, so no agenda line is skipped when one is dropped. Tuning, Computation, Interpretability, the collapsed Code callouts and the Beyond this course callout are not in the deck.
+
+This is the fourth of five lectures on neural networks, and the first of two that are not examined: nothing in this lecture or the next is on the final exam. The previous three lectures built, fit, and stacked neural networks, mostly on two measurements of cells. This lecture is a map of what lies beyond them: what makes deep learning deep, the networks built for images and for sequences, and how the course's ideas about features, flexibility, and held-out evaluation carry over. The optional reading is ISLR2 Sections 10.3 to 10.6, and the mathematics stays light.
+
+Timing: one 50-minute period on Mon 2026-12-07. The core slides, the agenda and 23 content slides, come to 37.5 minutes, of which the convolutional networks part (Images to Learned filters) takes 17 minutes. The four optional slides add 5.5 minutes, 43.0 in all, so even with every optional slide the period has 7 minutes left, for the questions an unexamined lecture can afford. They are in the drop order, the first to drop first: Connections (2 minutes), Pooling: code (1), Convolution: code (1) and Convolution: other filters (1.5). Teach the core in the order of the deck and add the optional slides only if the room wants them; each affected core slide's notes say what to say if the optional slide is dropped. The next lecture, large language models, follows the attention idea to the transformer and to the networks that generate text, one word at a time.
+:::
+
+# Course networks
+
+::: notes
+The data are the cells of the previous lectures: the study's training cells and test cells, each poorly segmented (PS) or well segmented (WS), with inputs x1 and x2, the standardized base-10 logarithms of a cell's ellipsoid volume and channel 2 total intensity. The previous lectures fit logistic regression and single-layer networks with K hidden units, without weight decay and with weight decay lambda = 0.01, the value cross-validation chose; this part lines them up once more as the starting point for what deep learning changes.
+:::
+
+## Course networks: code
+
+```r
+# Thirty hidden units with weight decay, the best of five random starts.
+wide_fit <- fit_best(30, decay = 0.01)
+tibble(weights = length(wide_fit$wts),
+       test_error = error_of(wide_fit, test))
+```
+
+```
+# A tibble: 1 x 2
+  weights test_error
+    <int>      <dbl>
+1     121      0.232
+```
+
+::: notes
+A network with 30 hidden units and weight decay lambda = 0.01, the best of five random starts: fit_best() is the previous lecture's helper, which sets the seed, fits the network from five random starts and keeps the one with the smallest minimized criterion (it is in a collapsed Code callout of the chapter). It has 121 weights, and its test error rate is 0.232, 23.2%. The table on the next slide puts it next to logistic regression and the networks of the earlier lectures.
+:::
+
+## Course networks: table
+
+::: {.auto-table .nowrap-table style="font-size: 0.8em"}
+|Model                       |Features                        | Parameters| Training error rate| Test error rate|
+|:---------------------------|:-------------------------------|----------:|-------------------:|---------------:|
+|Logistic regression         |$x_1$ and $x_2$, chosen by hand |          3|               28.0%|           27.8%|
+|Network, K = 3              |3 hidden units, learned         |         13|               23.3%|           23.7%|
+|Network, K = 30             |30 hidden units, learned        |        121|               16.6%|           28.8%|
+|Network, K = 30, decay 0.01 |30 hidden units, learned        |        121|               23.0%|           23.2%|
+:::
+
+::: notes
+Read down the table. Logistic regression has 3 parameters, and its features are the two that were built by hand (a logarithm, then standardization); its test error rate is 27.8%. The network with K = 3 hidden units learns three features of x1 and x2 and has 13 weights; its boundary encloses the band of well-segmented cells, and its test error rate is 23.7%. With K = 30 and 121 weights the training error rate falls to 16.6% but the test error rate rises to 28.8%: too flexible for 1,009 training cells. The same 121 weights with weight decay, the ridge penalty, have a test error rate of 23.2%. Deep learning pushes every row of this table further: many more weights, features learned rather than built, and flexibility held in check by regularization and judged on held-out data.
+:::
+
+# Three changes
+
+::: notes
+This part names what deep learning changes about the networks of the previous lectures: depth, scale, and learned representations. Each is an extension of something the course already taught.
+:::
+
+## What deep learning changes
+
+::: {.incremental style="font-size: 0.9em"}
+- **Depth** — many hidden layers
+- **Scale** — many inputs, observations, and weights
+- **Learned representations** — features learned from raw inputs
+:::
+
+::: notes
+Depth: the previous lecture stacked hidden layers, so each layer's hidden units are functions of the previous layer's activations and the second layer's features are features of features; a deep network has many hidden layers. A single hidden layer with enough units can already approximate any continuous function on a closed and bounded set of inputs as closely as we like; depth is a way to build complicated functions from simple pieces, reusing the features of one layer in many features of the next. The previous lecture found that on two inputs a wider single layer can do as well, and that the gradient reaching the first layers of a deep network can vanish, which the ReLU activation reduces.
+
+Scale: the cells have 1,009 training observations and two inputs, and the problems deep learning is known for have far more of both. A grayscale image is one number per pixel, so even a small one, like the image of the next part, has thousands of inputs, and a color image has three numbers per pixel; networks for such data have millions of weights or more and are fit to very large training sets. That is feasible because of mini-batch gradient descent, whose cost per step does not grow with n; backpropagation, which computes the whole gradient at a cost of a small multiple of one pass through the network; and hardware that does many arithmetic operations at once.
+
+Learned representations: every model in the table above enters x1 and x2, features someone chose, the logarithm and the standardization came from looking at the data; the feature engineering lecture built more such features by hand: powers, products, bins. A deep network is given the raw inputs (pixel values, characters, sound samples) and its hidden layers learn the features. The activations of a hidden layer are a representation of the observation: the same observation, re-expressed in features the network found useful for the task.
+:::
+
+# Convolutional networks
+
+::: notes
+The data are no longer the cells but an image: a matrix of elevations of a volcano. This part shows what a convolution does to an image, why its shared weights need so few parameters, and what pooling and stacked layers add. Nothing here was trained: the filters are chosen by hand, to show what a filter does.
+:::
+
+## Images
+
+```r
+# Maunga Whau's elevations as an image, one pixel per grid point.
+elevation <- t(datasets::volcano)
+dim(elevation)
+elevation[1:5, 1:8]
+```
+
+```
+[1] 61 87
+     [,1] [,2] [,3] [,4] [,5] [,6] [,7] [,8]
+[1,]  100  101  102  103  104  105  105  106
+[2,]  100  101  102  103  104  105  106  107
+[3,]  101  102  103  104  105  105  106  107
+[4,]  101  102  103  104  105  106  107  108
+[5,]  101  102  103  104  105  106  107  108
+```
+
+::: notes
+An image is a matrix of numbers. datasets::volcano records the elevation of Maunga Whau (Mount Eden), a volcano in Auckland, New Zealand, on a 10 m by 10 m grid (its help page does not give the unit of the elevations). Turned on its side so that it is wider than tall, it is an image of 61 rows and 87 columns, one pixel per grid point; the printout is its top-left corner. The next slide draws the whole matrix, each pixel shaded by its value.
+:::
+
+## Images: plot
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/elevation-figure-1.png){height=560 fig-align="center"}
+
+::: notes
+The figure draws the whole matrix, each pixel shaded by its value, with row 1 at the top, as in an image. It shows the volcano: elevations from 94 to 195, a horseshoe of high ground on the left with a crater inside it near column 30, and lower ground falling away to the right.
+:::
+
+## Convolution
+
+::: {style="font-size: 0.8em"}
+$$
+z_{rc} = \sum_{a=1}^{3}\sum_{b=1}^{3}F_{ab}\,x_{r+a-2,\,c+b-2},
+\qquad r = 2, \ldots, R - 1, \quad c = 2, \ldots, C - 1,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $x_{rc}$ — pixel in row $r$, column $c$; $R$ and $C$ rows and columns
+- $\mathbf{F}$ — the filter, a $3 \times 3$ matrix of weights $F_{ab}$
+- $z_{rc}$ — filter laid over the patch centered on $(r, c)$, multiplied entry by entry, summed
+:::
+
+::: notes
+A convolution slides a small matrix of weights, a filter, over the image and computes, at every position, the sum of the filter's weights times the pixels under it; the display is the case of a 3 x 3 filter. The x_rc is the pixel in row r and column c of the image (here an elevation), and R and C are the numbers of rows and columns; F is the filter, a 3 x 3 matrix with entries F_ab, the weights; z_rc is the output at position (r, c): the filter laid over the 3 x 3 patch centered on pixel (r, c), multiplied entry by entry with it, and summed. The filter fits only where the whole patch is inside the image, so the output has R - 2 rows and C - 2 columns, and the figures draw each output at the center of its patch. Signal processing calls this sum a cross-correlation and flips the filter for a convolution; deep learning uses the word convolution for the sum as written. If Convolution: code is dropped, say: in R the function loops over the nine filter weights rather than over the positions, adding each weight times the whole image shifted by that weight's offset, so entry (r - 1, c - 1) of the result holds z_rc.
+:::
+
+## Convolution: code
+
+::: {.code-med}
+```r
+# Apply a square filter at every position where it fits in the image.
+convolve_image <- function(image, filter) {
+  size <- nrow(filter)
+  rows <- seq_len(nrow(image) - size + 1)
+  cols <- seq_len(ncol(image) - size + 1)
+  out <- 0
+  for (a in seq_len(size)) {
+    for (b in seq_len(size)) {
+      out <- out + filter[a, b] * image[rows + a - 1, cols + b - 1]
+    }
+  }
+  out
+}
+```
+:::
+
+::: notes
+The function loops over the nine filter weights rather than over the positions: for each weight F_ab it adds the weight times the image shifted by a - 1 rows and b - 1 columns, restricted to the positions where the filter fits, so all positions are computed at once and entry (r - 1, c - 1) of the result holds z_rc. It prints nothing; the next slides apply it. The chunk is 13 lines with its comment.
+:::
+
+## Convolution: filters
+
+```r
+# Left-to-right change, top-to-bottom change, and the average of nine.
+vertical <- matrix(c(-1, 0, 1), nrow = 3, ncol = 3, byrow = TRUE)
+horizontal <- t(vertical)
+blur <- matrix(1 / 9, nrow = 3, ncol = 3)
+vertical
+```
+
+```
+     [,1] [,2] [,3]
+[1,]   -1    0    1
+[2,]   -1    0    1
+[3,]   -1    0    1
+```
+
+::: notes
+Three filters, chosen by hand. The vertical-edges filter subtracts the three pixels on the left of the patch from the three on the right, so z_rc is large where the image gets brighter (here, higher) from left to right, and negative where it gets darker. The horizontal-edges filter, its transpose, does the same from top to bottom. The blur filter averages the nine pixels. The next slide shows the output of the vertical-edges filter on the axes of the image.
+:::
+
+## Convolution: vertical edges
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/vertical-figure-1.png){height=560 fig-align="center"}
+
+::: notes
+The output runs from -47 to 51. It is large and positive on the left flank, where the ground rises toward the rim from left to right, negative just right of the rim where the ground falls into the crater, positive again where it climbs out, and near 0 on flat ground. Each output is a new image of the same scene, a feature with one value per position: where the slopes are. If Convolution: other filters is dropped, say: the horizontal-edges filter gives the same for slopes from top to bottom, so it picks out the upper and lower flanks instead, and the blur filter gives the image smoothed, the stair steps left by digitizing the map softened.
+:::
+
+## Convolution: other filters
+
+::: {.panel-tabset .fig-tabs}
+
+### Horizontal edges
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/horizontal-figure-1.png)
+
+### Blur
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/blur-figure-1.png)
+
+:::
+
+::: notes
+The tabs show the output of the other two filters on the axes of the image. Horizontal edges: the same as the vertical-edges output for slopes from top to bottom, so it picks out the upper and lower flanks instead. Blur: the image, smoothed; the stair steps left by digitizing the map are softened.
+:::
+
+## Shared weights
+
+::: {style="font-size: 0.8em"}
+$$
+A_{rc} = g\left(F_0 + z_{rc}\right)
+$$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+$F_0$ — intercept; $g$ — activation function. One hidden unit per position, the same 10 weights at every position: **weight sharing**
+:::
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+$$
+K(RC + 1) = 3\,(5{,}307 + 1) =
+15{,}924
+\qquad \text{against} \qquad
+K\left(3^2 + 1\right) = 30.
+$$
+:::
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+- $K(RC + 1)$ — fully connected hidden layer with $K = 3$ units on an image of $R = 61$ rows and $C = 87$ columns
+- $K\left(3^2 + 1\right)$ — convolutional layer with $K = 3$ filters of size $3 \times 3$
+:::
+:::
+
+::: notes
+A convolution is a hidden layer. With an intercept F_0 and an activation function g, a convolutional layer computes A_rc = g(F_0 + z_rc) at every position: one hidden unit per position, each connected to the 3 x 3 patch under it, all with the same 10 weights. Using the same weights at every position is called weight sharing, and it suits images because the same pattern, such as an edge, can occur at any position. The parameter count shows what sharing saves. On an image with R rows and C columns, a fully connected hidden layer with K units, as in the previous lectures, has p = RC inputs and K(RC + 1) weights; a convolutional layer with K filters of size 3 x 3 has K(3^2 + 1), whatever the size of the image. For the volcano image, R = 61 and C = 87, and with K = 3 the counts are 15,924 against 30. The comparison understates the saving: the convolutional layer produces 5,015 activations per filter, one per position, 15,045 in all, and a fully connected layer with that many hidden units would have 79,858,860 weights; the convolutional layer has 30. A color image has three numbers per pixel, and its filters are 3 x 3 x 3, one 3 x 3 slice per color.
+:::
+
+## Pooling
+
+::: {style="font-size: 0.7em"}
+Max pooling over $2 \times 2$ blocks keeps the largest of four activations:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+P_{rc} &= \max\left(A_{2r,\,2c},\ A_{2r,\,2c+1},\ A_{2r+1,\,2c},\
+A_{2r+1,\,2c+1}\right), \\
+&\qquad r = 1, \ldots, \left\lfloor\frac{R - 2}{2}\right\rfloor,
+\quad c = 1, \ldots, \left\lfloor\frac{C - 2}{2}\right\rfloor,
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $A_{rc}$ — activations of a convolutional layer
+- $P_{rc}$ — pooled value of block $(r, c)$; for the volcano image $r$ runs to 29 and $c$ to 42; no weights
+- A quarter as many values
+:::
+
+::: notes
+A pooling layer summarizes each small block of an image by one number. Max pooling over 2 x 2 blocks keeps the largest of four activations. With the activations A_rc of a convolutional layer, at rows and columns from 2, the pooled values are P_rc, the largest of the four, where P_rc is drawn at the center of its four activations, with r and c running from 1 to the floor of (R - 2)/2 and of (C - 2)/2 (for the volcano image r runs to 29 and c to 42). It has no weights. The pooled image has a quarter as many values, and it records whether a feature is present near a position while forgetting exactly where, so that a shift of a pixel or two changes it little. If Pooling: code is dropped, say: max_pool() takes the largest value in each size-by-size block by looping over the four offsets of a block and keeping the entrywise maximum, with pmax(), of the shifted images.
+:::
+
+## Pooling: code
+
+::: {.code-med}
+```r
+# The largest value in each size-by-size block of the image.
+max_pool <- function(image, size = 2) {
+  rows <- seq(1, nrow(image) - size + 1, by = size)
+  cols <- seq(1, ncol(image) - size + 1, by = size)
+  out <- image[rows, cols]
+  for (a in seq_len(size)) {
+    for (b in seq_len(size)) {
+      out <- pmax(out, image[rows + a - 1, cols + b - 1])
+    }
+  }
+  out
+}
+```
+:::
+
+::: notes
+The function takes the largest value in each size-by-size block of the image: rows and cols are the first row and column of every block, and the loops go over the four offsets within a block, keeping with pmax() the entrywise maximum of the shifted images, so the result has one value per block. It prints nothing; the next slide's tabs use it. The chunk is 12 lines with its comment.
+:::
+
+## Pooling: plot
+
+::: {.panel-tabset .fig-tabs}
+
+### Activation
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/activation-figure-1.png)
+
+### Pooling
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/pooled-figure-1.png)
+
+### Second layer
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/ridge-figure-1.png)
+
+:::
+
+::: notes
+The tabs follow the vertical-edge filter through a convolutional layer with intercept F_0 = 0 and the ReLU activation g(z) = (z)+ of the first lecture, then through max pooling, and then through a second convolutional layer. Activation: the ReLU sets the negative outputs of the vertical-edge filter to 0, leaving only the slopes that rise from left to right; the same filter with its signs flipped gives a second map, of the slopes that fall (not shown). Pooling: each 2 x 2 block becomes one tile, a 29 by 42 image; the rising slopes are still there, at half the resolution. Second layer: a filter applied to the two pooled maps at once, with weights on the rising map's left column and the falling map's right column; it is large where the ground rises and then falls, from left to right: a ridge running up and down the image. The strongest response is near column 20, on the crater's left rim. The second layer is the only demonstration in the lecture of features of features.
+:::
+
+## Stacked layers
+
+::: {.incremental style="font-size: 0.9em"}
+- Convolution, activation, pooling, repeated
+- Then fully connected layers and an output layer
+- One activation sees a $3 \times 3$ block of pixels in the first layer, $8 \times 8$ in the second, because of the pooling between them
+:::
+
+::: notes
+The second layer's filter never sees the elevations, only the first layer's slope features: it builds a feature (ridge) out of features (rising, falling slope). Each of its activations depends on a block of 8 x 8 pixels, against 3 x 3 for the first layer, because of the pooling between them: one pooled value depends on 4 pixels in each direction, neighboring pooled values are 2 pixels apart, and the second filter's 3 x 3 patch adds 2 x 2 pixels to that reach. A convolutional neural network stacks many such layers, convolution, activation, and pooling, so that later layers respond to larger and more complex patterns built from the simpler ones below them, and ends with one or more fully connected layers and an output layer, as in the previous lectures.
+:::
+
+## Learned filters
+
+::: {.incremental style="font-size: 0.9em"}
+- Filter weights $F_{ab}$ are parameters, estimated like every other weight: backpropagation, mini-batch gradient descent
+- Task: photograph pixels in, probability of each of $M$ classes out (softmax, log loss)
+- First-layer filters often look like edge detectors
+:::
+
+::: notes
+The filters above were chosen by hand, to show what a filter does. In a convolutional network the filter weights F_ab are parameters, estimated like every other weight, by minimizing the loss with backpropagation and mini-batch gradient descent. Nothing here was trained. A standard task is classifying photographs: given the pixels of a photograph, the probability of each of M classes (a dog, a cat, a truck, and so on), with the softmax output of the previous lecture and the log loss. The network then learns whatever filters help that task; the filters learned in the first layer often look like edge detectors, not unlike the vertical and horizontal filters.
+:::
+
+# Sequences
+
+::: notes
+The data are now sequences: the weights of chicks over time, and, in the same family, text, audio, and time series. This part shows why a fully connected network does not suit them and what replaces it.
+:::
+
+## Sequence data
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/chicks-figure-1.png){height=520 fig-align="center"}
+
+::: notes
+datasets::ChickWeight records the weights, in grams, of chicks in an experiment on the effect of diet on early growth (Crowder and Hand, 1990): each chick was weighed at birth, every second day until day 20, and on day 21. Each chick's weights form a sequence, and the figure draws one line per chick. Of the 50 chicks, 45 were weighed all 12 times; the other 5 (black, with points) stopped early, after 2 to 11 weighings. The order of the weighings matters: a chick's weight on day 2 and on day 20 mean different things, and the curve's shape, how fast a chick grows and when, is the information a model would use, say, to tell the diets apart. Text, audio, and time series are sequences too: a sentence is a sequence of words, a recording a sequence of sound pressures sampled thousands of times a second, and a series of prices a sequence of numbers in time.
+:::
+
+## Fixed-length inputs
+
+::: {style="font-size: 0.9em"}
+A fully connected network has a fixed number $p$ of inputs, and input $j$ has one fixed meaning, with its own weights $w_{kj}$
+:::
+
+::: {.incremental style="font-size: 0.9em"}
+- **Variable length**: padding with zeros or cutting are workarounds
+- **Order**: the same pattern can occur at any point, and needs separate weights at every position
+:::
+
+::: notes
+A sequence breaks both. Variable length: a chick weighed 2 times and one weighed 12 times do not give the same number of inputs, and sentences run from a few words to dozens; padding the short ones with zeros or cutting the long ones are workarounds. Order: the same pattern (a growth spurt, a phrase) can occur at any point in the sequence, and a fully connected network has to learn it separately at every position, with separate weights, as it would an edge at every position of an image.
+:::
+
+## Recurrent networks
+
+::: {style="font-size: 0.8em"}
+$$
+A_t = g\left(w_0 + \mathbf{W}x_t + \mathbf{U}A_{t-1}\right),
+\qquad t = 1, \ldots, T,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $x_t$ — element of the sequence at step $t$; $T$ the length
+- $A_t$ — the $K$ hidden activations after step $t$: a summary of the sequence so far, $A_0 = 0$
+- $w_0$ — intercepts; $\mathbf{W}$, $\mathbf{U}$ — weights on the current element and on the previous activations
+- $g$ — activation function
+- The same weights at every step: any length, a fixed number of weights
+:::
+
+::: notes
+A recurrent neural network reads the sequence one element at a time and carries a vector of activations forward from each step to the next. The x_t is the element of the sequence at step t (a weight, a word coded as numbers) and T the length of the sequence; A_t is the vector of K hidden activations after step t, a summary of the sequence so far, with A_0 = 0; w_0 is the vector of K intercepts, and W and U are the weights that act on the current element and on the previous activations (W here excludes the intercepts, unlike the matrix of the second lecture); g is the activation function, applied to each entry. The same weights are used at every step, as a convolution uses the same filter at every position, so the network handles a sequence of any length with a fixed number of weights. The output layer acts on the last activations A_T, for one prediction per sequence (which diet), or on every A_t, for a prediction at every step (the next word). The gradient is computed by backpropagation through the steps, unrolled into one long network. Information from early steps must survive many multiplications by U and by the slopes g' to reach the end, the vanishing gradients of the previous lecture, and in plain recurrent networks it tends to fade over long sequences.
+:::
+
+## Attention
+
+::: {.incremental style="font-size: 0.9em"}
+- Each position takes a weighted average of all the positions
+- Building block of the transformer: the next lecture
+:::
+
+::: notes
+Attention takes a different route: instead of passing a summary forward one step at a time, each position of the sequence computes a weighted average of all the positions, with weights computed from the positions themselves, so that any element can draw directly on any other, however far apart. It is the building block of the transformer, the network behind large language models, and the next lecture's subject.
+:::
+
+# Representation learning
+
+::: notes
+The data are the cells again, and the K = 3 network of the table: this part looks at what its hidden layer learned and at what a learned representation is good for.
+:::
+
+## Learned features
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/hidden-figure-1.png){width=1160}
+
+::: notes
+The figure shows the training cells and the three hidden units of the network with K = 3 hidden units from the table above, each shading the cells' input space from white (A_k = 0) to grey (A_k = 1). Each hidden unit is a smooth step across a line in the inputs: in the first lecture's words, a feature the network built. Together the three activations (A_1, A_2, A_3) are a new representation of each cell, and given them the output is a logistic regression; the first lecture showed this, glm() on the three fitted activations returns the network's output estimates. In a deep network every hidden layer is a representation of the input, each built from the one below, as the volcano's ridge map was built from its slope maps. Representation learning is the view that the main thing a deep network does is learn these representations, with the output layer, often a logistic regression or its softmax extension, a simple model on top of them.
+:::
+
+## Transfer learning
+
+::: {.incremental style="font-size: 0.9em"}
+1. Take the trained network and remove its output layer
+2. Pass each observation of the new task through it; keep the last hidden layer's activations as features
+3. Fit a simple model to those features, such as a logistic regression, perhaps with a ridge penalty
+   - Optionally, continue training some weights with a small learning rate (**fine-tuning**)
+:::
+
+::: notes
+A representation learned for one task is often useful for another. A network trained to classify a very large set of photographs has learned filters for edges, textures, and shapes that are useful for many other image tasks, and transfer learning reuses such a network on a new, smaller task: the three steps. The new task often needs far fewer observations than training the whole network would, when only the last step is estimated from them. The cells are an example of where this could apply: the study's measurements, such as volume and intensity, are imaging measurements, features computed from images of the cells; with the images themselves, which modeldata::cells does not include, the activations of a network pretrained on photographs could be used as features instead. If Connections is dropped, say: every way the course has built features ends in a simple model on top of features; the ways differ in where the features come from, and in whether they are found before the model is fit (feature engineering, principal components, kernels, transfer learning) or together with it, using the response (trees, neural networks). Transfer learning is closest to principal components regression: both learn a representation in one step, without the response of the task at hand, and then fit a linear model on it; the difference is the source of the representation, the variation of the explanatory variables for principal components and a different, labeled task for a pretrained network. A kernel, like a deep network, gives features that are never listed one by one; unlike a network's, they are fixed before the fit.
+:::
+
+## Connections
+
+::: {.auto-table style="font-size: 0.8em"}
+|Method                               |Features                                                |Where the features come from                                       |
+|:------------------------------------|:-------------------------------------------------------|:------------------------------------------------------------------|
+|Feature engineering                  |Basis functions: logarithms, powers, products, bins     |Chosen by hand                                                     |
+|Principal components regression      |Scores on the first few principal components            |Learned from the explanatory variables alone, without the response |
+|Support vector machine with a kernel |An enlarged set of features, never written down         |Fixed by the kernel and its tuning parameters                      |
+|Trees                                |Indicators of rectangular regions                       |Learned from the data, one greedy split at a time                  |
+|Neural network                       |Activations of the hidden units                         |Learned from the data, with the output weights                     |
+|Transfer learning                    |Activations of a pretrained network's last hidden layer |Learned on another, larger task                                    |
+:::
+
+::: notes
+Every way the course has built features ends in a simple model on top of features; the ways differ in where the features come from, and in whether they are found before the model is fit (feature engineering, principal components, kernels, transfer learning) or together with it, using the response (trees, neural networks). Transfer learning is closest to principal components regression: both learn a representation in one step, without the response of the task at hand, and then fit a linear model on it. The difference is the source of the representation, the variation of the explanatory variables for principal components and a different, labeled task for a pretrained network. A kernel, like a deep network, gives features that are never listed one by one; unlike a network's, they are fixed before the fit.
+:::
+
+# Practical issues
+
+::: notes
+The data are the networks of the table at the start of the lecture. This part says how the course's lessons about overfitting, regularization, and held-out evaluation carry over to deep networks, and when a simpler method is the better choice. The chapter's Tuning, Computation, and Interpretability subsections are not on slides: tuning parameters are chosen as the course chooses any, by the error on data not used for the fit, never the test data, with the validation set approach used when fits take hours; a graphics processing unit does thousands of independent arithmetic operations at once, such as the 5,015 positions times 9 multiplications, 45,135 multiplications, of the volcano's convolution with one 3 x 3 filter, which is a large part of what made today's large networks practical to train; and the hidden units of a small network can be read but those of a deep network mostly cannot, though permutation importance applies to any fitted model.
+:::
+
+## Overfitting
+
+![](../_freeze/10-deep-learning/40-deep-learning/figure-html/overfit-figure-1.png){height=520 fig-align="center"}
+
+::: notes
+The figure shows the training and test error rates of the networks fit at the start of this lecture, with K = 1, 3, 10, and 30 hidden units, without and with weight decay. Without weight decay, the training error rate falls as K grows, to 16.6% with K = 30, while the test error rate is lowest at K = 3 and rises to 28.8%: the bias-variance tradeoff of every flexible method in the course. With weight decay the training error rate falls only from 24.8% to 23.0%, and the test error rate stays between 23.2% and 25.1% for every K. Deep networks often have more weights than training observations, so the same two tools, regularization to control flexibility and held-out data to measure it, are part of every fit.
+:::
+
+## Regularization
+
+::: {.incremental style="font-size: 0.8em"}
+- **Weight decay** — the ridge penalty $\lambda\sum_m\theta_m^2$ on all the weights
+- **Early stopping** — stop where the loss on validation data is smallest
+- **Dropout** — set each hidden unit to 0 with some probability, a different random set at each step
+- **Data augmentation** — transformed copies of each observation that keep its label
+:::
+
+::: notes
+The regularizers used in deep learning are the ones the course already has, and a few more. Weight decay is the ridge penalty on all the weights, as in the second lecture and the figure of the previous slide. Early stopping ends gradient descent where the loss on validation data is smallest, before the network has fit the noise in the training data (the second lecture's figure of training and test log loss against the number of steps). Dropout sets each hidden unit's activation to 0 with some probability, a different random set of units at each step of mini-batch gradient descent, so that no unit can depend on any other being present; the result behaves like an average of many smaller networks, as a random forest averages many trees. Data augmentation enlarges the training data with transformed copies of each observation that keep its label: a photograph of a dog flipped left to right, shifted a few pixels, or slightly brightened is still a photograph of a dog. The network then cannot fit details that the transformations change; it is a way to tell the network what should not matter, much as pooling does.
+:::
+
+## Simpler methods
+
+::: {.incremental style="font-size: 0.9em"}
+- Advantage largest: many raw, individually meaningless inputs (pixels, sound samples, words) and large training data
+- Tabular data: tree ensembles and penalized regression are often as accurate, with less tuning and computation
+- Few training observations: a network's flexibility mostly adds variance
+:::
+
+::: notes
+Deep learning's advantage is largest where the raw inputs are many and individually meaningless, such as pixels, sound samples, and words, and the training data are large. On tabular data, a data frame of measurements each of which already means something, like the cells' measurements, there are fewer features left to learn, and tree ensembles (random forests, boosting) and penalized regression are often as accurate as a network, with less tuning and computation. In the previous lecture's comparison on all of the cells' measurements, the networks were not clearly better than the methods the course already had. With few training observations, too, a network's extra flexibility mostly adds variance. A simpler model that predicts as well is easier to fit, to tune, and to explain.
+:::
+
+## Conclusion
+
+- Deep learning adds depth, scale, and learned representations to the networks of the course
+- A convolution shares one small filter across positions; pooling and stacking build larger patterns
+- Sequences need weights reused at every step: recurrent networks, then attention
+- A trained network's hidden layers are features that transfer to new tasks
+- Overfitting, weight decay, and held-out tuning carry over; on tabular data a simpler method often predicts as well
+
+::: notes
+Deep learning extends the networks of the previous lectures in three ways: depth, many hidden layers, each building features from the features below it; scale, in the number of inputs, observations, and weights, made feasible by mini-batch gradient descent, backpropagation, and parallel hardware; and learned representations, in which the hidden layers learn from raw inputs the features that earlier in the course were built by hand.
+
+Architectures are built to fit the structure of the data. A convolutional layer applies one small filter at every position of an image, so that it has a handful of shared weights rather than one weight per pixel per unit; pooling summarizes neighborhoods; and stacking layers builds features of features over larger and larger regions. Sequences have variable length and an order that matters, which a fully connected network cannot handle; a recurrent network reuses the same weights at every step, carrying a summary of the sequence forward, and attention lets every position draw directly on every other.
+
+The hidden layers of a trained network are a representation of its inputs that can be reused, through transfer learning, as the features of a new task, the same two-step pattern as principal components regression. The course's lessons carry over intact: flexible models overfit, weight decay is the ridge penalty applied to a network's weights, early stopping, dropout, and data augmentation are further regularizers, tuning parameters are chosen on held-out data, and on tabular data a simpler method often predicts as well.
+
+The next lecture, large language models, follows the attention idea to the transformer and to the networks that generate text, one word at a time.
+:::
