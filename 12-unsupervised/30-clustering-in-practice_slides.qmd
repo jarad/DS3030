@@ -37,7 +37,7 @@ execute:
 
 ## Today
 
-<!-- derived-from: 12-unsupervised/30-clustering-in-practice.qmd @ uncommitted -->
+<!-- derived-from: 12-unsupervised/30-clustering-in-practice.qmd @ d3d4988 -->
 
 ::: {.columns}
 ::: {.column style="width: 50%; font-size: 0.85em"}

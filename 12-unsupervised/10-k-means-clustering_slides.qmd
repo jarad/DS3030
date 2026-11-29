@@ -42,7 +42,7 @@ execute:
 
 ## Today
 
-<!-- derived-from: 12-unsupervised/10-k-means-clustering.qmd @ uncommitted -->
+<!-- derived-from: 12-unsupervised/10-k-means-clustering.qmd @ d3d4988 -->
 
 ::: {.columns}
 ::: {.column style="width: 50%; font-size: 0.85em"}
