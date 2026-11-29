@@ -44,7 +44,7 @@ execute:
 
 ## Today
 
-<!-- derived-from: 10-deep-learning/10-single-layer-neural-networks.qmd @ uncommitted -->
+<!-- derived-from: 10-deep-learning/10-single-layer-neural-networks.qmd @ 632e1b4 -->
 
 ::: {.columns}
 ::: {.column width="50%"}

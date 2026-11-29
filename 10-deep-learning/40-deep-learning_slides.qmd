@@ -49,7 +49,7 @@ execute:
 
 ## Today
 
-<!-- derived-from: 10-deep-learning/40-deep-learning.qmd @ uncommitted -->
+<!-- derived-from: 10-deep-learning/40-deep-learning.qmd @ 632e1b4 -->
 
 ::: {.columns}
 ::: {.column style="width: 50%; font-size: 0.85em"}

@@ -47,7 +47,7 @@ execute:
 
 ## Today
 
-<!-- derived-from: 10-deep-learning/20-fitting-neural-networks.qmd @ uncommitted -->
+<!-- derived-from: 10-deep-learning/20-fitting-neural-networks.qmd @ 632e1b4 -->
 
 ::: {.columns}
 ::: {.column style="width: 50%; font-size: 0.85em"}

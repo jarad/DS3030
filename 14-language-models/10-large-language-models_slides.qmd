@@ -47,7 +47,7 @@ execute:
 
 ## Today
 
-<!-- derived-from: 14-language-models/10-large-language-models.qmd @ uncommitted -->
+<!-- derived-from: 14-language-models/10-large-language-models.qmd @ 632e1b4 -->
 
 ::: {.columns}
 ::: {.column style="width: 50%; font-size: 0.8em"}
