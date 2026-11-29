@@ -54,6 +54,9 @@ Update this whenever a chapter file is renamed or a new one is registered in
 | 2026-11-20 | New | | 10-deep-learning/30-multilayer-neural-networks.qmd | |
 | 2026-11-20 | New | | 10-deep-learning/40-deep-learning.qmd | |
 | 2026-11-20 | New | | 14-language-models/10-large-language-models.qmd | |
+| 2026-11-29 | New | | 12-unsupervised/10-k-means-clustering.qmd | |
+| 2026-11-29 | New | | 12-unsupervised/20-hierarchical-clustering.qmd | |
+| 2026-11-29 | New | | 12-unsupervised/30-clustering-in-practice.qmd | |
 
 The 2026-10-06 split moved LDA's Classifier evaluation, Credit card findings,
 and Student strata sections out of `04-classification/50-lda.html` into

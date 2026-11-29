@@ -1,0 +1,771 @@
+---
+title: "Clustering in Practice"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    auto-stretch: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset { margin-top: -40px; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.sq-tabs img { max-height: 580px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-med pre { font-size: 0.5em; }
+        .reveal .code-med pre code { max-height: none !important; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 12-unsupervised/30-clustering-in-practice.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Scat measurements
+  - Data
+  - Missing values
+  - Features
+  - Species
+- Researcher decisions
+  - Four decisions
+  - Partitions
+  - Adjusted Rand index
+  - Agreement table
+:::
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Number of clusters
+  - Within-cluster variation
+  - Silhouette
+  - Average silhouette width
+- Stability
+  - Subsamples
+  - Varying K
+- Validation
+  - Internal and external validation
+  - Permuted data
+- Reporting
+  - Checklist
+  - Description, not discovery
+:::
+:::
+
+::: notes
+Distilled from the chapter's six learning objectives: the four decisions every clustering requires (features and their scaling, dissimilarity, algorithm, the number of clusters K) and the adjusted Rand index, computed from its formula, to measure how much a partition changes when one decision changes; why the within-cluster sum of squares cannot choose K, the silhouette width of an observation and the average silhouette width to compare values of K; the stability of a clustering by reclustering subsamples and comparing each with the original clustering by the adjusted Rand index; internal against external validation and, from the clustering of permuted data, why an algorithm returns clusters whether or not the data contain any; a clustering on principal component scores and a clustering against a classifier (both on optional slides, see below); and reporting a clustering responsibly. The agenda is in the order of the deck, which follows the chapter, and names the parts and the subsections the deck spends slides on. Two whole sections of the chapter (Principal component scores and Clustering and classification) and four slides inside core sections (Adjusted Rand index: expected pairs, Partitions: features and K, Within-cluster variation: proof and Permuted data: stability) are optional, so they have no agenda lines; no agenda line is skipped when an optional slide is dropped. The learning objective about principal component scores and the classifier comparison rests on the optional sections, so whether it stays in scope for the final is the instructor's decision. The collapsed Code callouts and the Beyond this course callouts (gap statistic and other indices; model-based, density-based and consensus clustering, and imputing missing values) are not in the deck; the chapter's open chunks that are not slides (scat-features and the ari function) are listed in the outline.
+
+This is the last of three lectures on clustering, and it is examined on the final. K-means and hierarchical clustering each return a partition of the observations once the analyst has made a handful of choices. This lecture is about those choices: how much the answer depends on them, how to choose the number of clusters, how to check whether the clusters are stable and real, and how to report the result. As in the earlier clustering lectures there is no response, so there is no training or test split and no test error. K is the number of clusters C_1, ..., C_K, the sets of observation indices that partition 1, ..., n; it is also the number of classes in the discriminant analysis lectures and the number of neighbors in KNN, and here it is only the number of clusters. The reading is ISLR2 Section 12.4.3 and the clustering part of the Chapter 12 lab.
+
+Timing: one 50-minute period on Fri 2026-12-04. The core slides, the agenda and 27 content slides, come to 43.5 minutes, so the core leaves 6.5 minutes. The nine optional content slides add 13.5 minutes (57.0 in all, over the period), so add optional slides only as time remains. They are in the drop order, the first to drop first: Adjusted Rand index: expected pairs (1 minute), Permuted data: stability (1.5), the three slides of Principal component scores (4.5), Partitions: features and K (1.5), Within-cluster variation: proof (1.5) and the two slides of Clustering and classification (3.5). Dropping the first three frees 7.0 minutes; keeping the last three costs 6.5. Teach the core in the order of the deck; each affected core slide's notes say what to say if an optional slide is dropped. This lecture closes the three clustering lectures.
+:::
+
+# Scat measurements
+
+::: notes
+Question: wildlife biologists collect scats (samples of animal feces) on trails to study carnivores without catching them. Do the measurements of the scats fall into groups, and are the groups the species that left them? The data are modeldata::scat, 110 scats collected in coastal California (Reid, 2015, Wildlife Biology); the species of each scat, bobcat, coyote or gray fox, was identified by DNA. This part shows the measurements used, how the missing values were handled, the features, and the scats on the plane of the first two principal component scores colored by species.
+:::
+
+## Data
+
+::: {style="font-size: 0.7em"}
+- Observations: scats
+- Response: none; `Species` is used only to validate
+- Explanatory variables ($p = 6$):
+  - `Length`, `Diameter`, `Mass`: morphometric measurements of the scat
+  - `d13C`, `d15N`: carbon and nitrogen isotope ratios
+  - `CN`: carbon-to-nitrogen ratio
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- Scats: 101 with all six recorded (of 110)
+:::
+
+::: notes
+modeldata::scat records 110 scats collected in coastal California. There is no response: the species of each scat, bobcat, coyote or gray fox, identified by DNA, is hidden from every clustering and returns only to judge the clusterings afterward, a check that is possible because these scats were identified by DNA; in most uses of clustering no such labels exist. Besides the date, the site and a few yes-or-no descriptions, each scat has numeric explanatory variables: Length, Diameter, Taper, TI and Mass, morphometric measurements of the scat; d13C, d15N and CN, the carbon and nitrogen isotope ratios and the carbon-to-nitrogen ratio; and Age and Number, which are integer-valued. The next slide shows which are used and why.
+:::
+
+## Missing values
+
+::: {style="font-size: 1.3em"}
+```
+Diameter    Taper       TI     Mass     d13C     d15N       CN 
+       6       17       17        1        2        2        2 
+```
+
+```
+# A tibble: 3 x 2
+  Species      n
+  <fct>    <int>
+1 bobcat      56
+2 coyote      27
+3 gray_fox    18
+```
+:::
+
+::: notes
+The first printout is the count of missing values of each continuous explanatory variable, for those with any. Taper and TI are missing for 17 scats each, so they are left out rather than lose that many scats. Age and Number are integer-valued rather than continuous measurements and are also left out. That leaves six measurements: Length, Diameter, Mass, d13C, d15N and CN. The second printout is the scats with all six recorded, counted by species. 9 scats lack at least one of the six. This lecture uses the complete cases, the n = 101 scats with all six recorded, because K-means and the dissimilarities of hierarchical clustering need every feature of every observation. Dropping is not neutral here: the dropped scats are 7 gray foxes, 1 bobcat and 1 coyote, so the gray foxes fall from 25 to 18. 5 of the 7 dropped gray foxes are missing Diameter, and the 6 with CN recorded have a median CN of 18.9 against 8.4 for the gray foxes kept, so the complete cases under-represent the gray foxes with the highest carbon-to-nitrogen ratios. A report of the clustering must say so.
+:::
+
+## Features
+
+::: {style="font-size: 0.8em"}
+$$x_{ij} = \frac{v_{ij} - \bar v_j}{\text{sd}_j},$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $v_{ij}$ — explanatory variable $j = 1, \ldots, p$ of scat $i = 1, \ldots, n$ ($\log_{10}$ `Mass` in place of `Mass`), $p = 6$
+- $\bar v_j$, $\text{sd}_j$ — its mean and standard deviation over the $n$ scats
+- $x_{ij}$ — feature $j$ of scat $i$; $x_i = (x_{i1}, \ldots, x_{ip})^\top$ — its feature vector
+:::
+
+::: notes
+Mass is positive and its largest value is 57 times its smallest, so it enters as its base-10 logarithm; the other five enter as recorded. Each is then standardized, the display. The divisor of the standard deviation is n - 1, as scale() computes; the divisor multiplies every feature by the same constant and changes no clustering. The chapter's chunk is two lines, scat_log with Mass replaced by its logarithm and X <- scale(...); it is not on a slide. Use feature only for a column that enters the clustering, after any transformation, and explanatory variable for the raw recorded column.
+:::
+
+## Species
+
+::: {.panel-tabset .sq-tabs}
+
+### Principal components
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/species-pc-figure-1.png)
+
+### Isotope ratios
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/species-iso-figure-1.png)
+
+:::
+
+::: notes
+The first tab plots the scats' first two principal component scores (standardized features, as in the Principal Components lecture), the second the two isotope ratios, colored by species. The first principal component is mostly Mass, d15N and Diameter, the second mostly d13C and d15N. The gray foxes sit mostly on the left of the plane, the bobcats in the middle and lower right, and the coyotes spread across it, and the three overlap in the middle. The clearest group in either picture is not a species but a group of coyote scats with high d13C or high d15N, in the upper right of both tabs. As a rough description, 8 scats have d13C above -24 and d15N above 10, all of them coyotes; the clusters below that capture this group are larger than that rectangle. From here on the species is hidden from every clustering. It returns only to judge the clusterings afterward.
+:::
+
+# Researcher decisions
+
+::: notes
+The data are the 101 scats with six standardized features. A clustering is the output of a pipeline, and each step is a choice the data do not make. This part lists the choices, shows how a partition moves when one is changed, and measures the movement with the adjusted Rand index.
+:::
+
+## Four decisions
+
+::: {.incremental style="font-size: 0.8em"}
+1. **Features and their scaling**: which explanatory variables enter, how they are transformed, whether they are standardized
+2. **Dissimilarity** $d(x_i, x_{i'})$: Euclidean distance, or another, such as $1 - r(x_i, x_{i'})$ with $r$ the correlation
+3. **Algorithm**: K-means, or hierarchical clustering with a linkage $d(C, C')$ between clusters (complete, average, single)
+4. **Number of clusters** $K$, or where the dendrogram is cut
+:::
+
+::: {.fragment style="font-size: 0.8em"}
+Choices the analyst makes that can change the result: **researcher degrees of freedom**
+:::
+
+::: notes
+A clustering is the output of a pipeline, and each step is a choice the data do not make. Features and their scaling: which explanatory variables enter, how they are transformed, and whether they are standardized. Dissimilarity between observations: Euclidean distance, or another, such as the correlation-based dissimilarity 1 - r(x_i, x_i'), with r the correlation between the feature vectors x_i and x_i' across the p features, as in the Hierarchical Clustering lecture; it suits features on a common scale, and here it correlates six measurements of different kinds, so it serves only to show the effect of the decision. Algorithm: K-means, or hierarchical clustering with a linkage d(C, C') (complete, average, single). Number of clusters K, or where the dendrogram is cut. Choices like these, made by the analyst and able to change the result, are called researcher degrees of freedom. With no response there is no test error to settle them.
+:::
+
+## Four decisions: reference
+
+::: {.code-med}
+```r
+# K-means with K = 3 and 25 random starts.
+set.seed(seed)
+km <- kmeans(X, centers = 3, nstart = 25)
+km$size
+```
+
+```
+[1] 47 41 13
+```
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- Reference clustering: K-means, six standardized features, $K = 3$
+:::
+
+::: notes
+The reference clustering of this lecture is K-means on the six standardized features with K = 3, chosen because the data contain three species. That is outside knowledge, which a report must state (see the checklist), and it makes the reference clustering less than neutral when it is compared with the species in the Validation part. The sizes of its three clusters are 47, 41 and 13. The code uses X and seed, which the chapter defines in earlier chunks; as in the first lecture they are not on the slide.
+:::
+
+## Partitions
+
+::: {.panel-tabset .sq-tabs}
+
+### Reference
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/partition-reference-figure-1.png)
+
+### Complete linkage
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/partition-complete-figure-1.png)
+
+### Average linkage
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/partition-average-figure-1.png)
+
+### K = 2
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/partition-k2-figure-1.png)
+
+:::
+
+::: notes
+The tabs draw the reference clustering on the principal component plane of the previous figure, then the clusterings obtained by changing one decision at a time. In each tab the clusters are numbered in increasing order of their mean first principal component score. The reference clustering, with sizes 47, 41, 13, puts cluster 1 on the left of the plane, cluster 2 in the lower right and cluster 3 in the upper right: 13 scats, all coyotes, with high d13C or high d15N. This lecture calls the upper-right cluster of coyote scats, in whichever clustering finds it, the high-isotope coyote cluster. Complete linkage, cut at three clusters, has sizes 86, 11, 4. Average linkage puts almost every scat in one cluster (sizes 97, 3, 1), leaving the outlying scats as clusters of their own. With K = 2, one cluster is the high-isotope coyote cluster, now 14 scats. If Partitions: features and K is kept, the next slide has three more tabs, on the features and on K. The Agreement table slide has all ten clusterings.
+:::
+
+## Partitions: features and K
+
+::: {.panel-tabset .sq-tabs}
+
+### Raw units
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/partition-raw-figure-1.png)
+
+### Size only
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/partition-size-figure-1.png)
+
+### K = 4
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/partition-k4-figure-1.png)
+
+:::
+
+::: notes
+The remaining tabs of the chapter's Partitions figure: K-means on the six measurements in raw units (no log, not standardized), on the size measurements only (Length, Diameter and Mass, standardized), and with K = 4. In raw units the partition is driven by the measurements with the largest standard deviations, Mass and Diameter (9.0 and 3.9 in their own units), and size alone gives different groups again. If this slide is dropped, say these sentences on Agreement table.
+:::
+
+## Adjusted Rand index
+
+::: {style="font-size: 0.8em"}
+$$\text{ARI} = \frac{\sum_{k,l}\binom{n_{kl}}{2} - E_{\text{pairs}}}{\frac{1}{2}\left[\sum_k\binom{n_{k\cdot}}{2} + \sum_l\binom{n_{\cdot l}}{2}\right] - E_{\text{pairs}}}.$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $C_1, \ldots, C_K$ and $C'_1, \ldots, C'_{K'}$ — the two partitions of the same $n$ observations
+- $n_{kl} = |C_k \cap C'_l|$ — observations in cluster $k$ of the first partition and cluster $l$ of the second
+- $n_{k\cdot}$, $n_{\cdot l}$ — row and column totals of the $K \times K'$ table of the $n_{kl}$
+- $\sum_{k,l}\binom{n_{kl}}{2}$ — pairs of observations together in both partitions
+- $E_{\text{pairs}}$ — expected number of pairs together in both when the second partition is assigned at random, its cluster sizes fixed
+- ARI is 1 for the same partition up to the cluster numbers, near 0 for agreement no more than chance, and can be negative
+:::
+
+::: notes
+Whether two partitions of the same n observations agree cannot be judged by matching cluster numbers: the numbers are arbitrary labels, and two partitions can have different K. Instead, compare them on pairs of observations. Write the two partitions as C_1, ..., C_K and C'_1, ..., C'_K'. Of the n choose 2 pairs of observations, the sum of n_kl choose 2 are in the same cluster in both partitions, the sum of n_k. choose 2 in the same cluster in the first, and the sum of n_.l choose 2 in the same cluster in the second. The adjusted Rand index compares the observed count with the chance count E_pairs, on a scale on which identical partitions score 1. The first term of the denominator is the average of the two counts of pairs together, which is the value of the numerator's sum when the two partitions are identical. (The count of pairs together in both can be at most the smaller of the two counts; the average is the conventional normalization.) The unadjusted Rand index, the proportion of pairs on which the partitions agree, together in both or apart in both, is not near 0 for unrelated partitions, which is why the adjusted version is used. The formula for E_pairs is on the slide Adjusted Rand index: two checks. If Adjusted Rand index: expected pairs is dropped, say: suppose the second partition were assigned at random, with its cluster sizes fixed; a given pair is then in the same cluster of the second partition with probability the sum over l of n_.l choose 2, divided by n choose 2, whatever the first partition does with it, so the expected number of pairs together in both is the sum over k of n_k. choose 2 times the sum over l of n_.l choose 2, divided by n choose 2.
+:::
+
+## Adjusted Rand index: expected pairs
+
+::: {style="font-size: 0.7em"}
+Second partition assigned at random, its cluster sizes fixed: a given pair is together in it with probability $\sum_l\binom{n_{\cdot l}}{2}/\binom{n}{2}$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+$$E_{\text{pairs}} = \frac{\sum_k\binom{n_{k\cdot}}{2}\sum_l\binom{n_{\cdot l}}{2}}{\binom{n}{2}}.$$
+:::
+:::
+
+::: notes
+The probability that a given pair is together in the second partition is the same whatever the first partition does with it, so the expected number of pairs together in both is the number of pairs together in the first, the sum over k of n_k. choose 2, times that probability: the display. If this slide is dropped, say these sentences on Adjusted Rand index.
+:::
+
+## Adjusted Rand index: two checks
+
+::: {style="font-size: 0.8em"}
+$$E_{\text{pairs}} = \frac{\sum_k\binom{n_{k\cdot}}{2}\sum_l\binom{n_{\cdot l}}{2}}{\binom{n}{2}}.$$
+:::
+
+::: {.code-med}
+```r
+ari(c(1, 1, 2, 2, 3, 3), c(3, 3, 1, 1, 2, 2))
+ari(c(1, 1, 2, 2), c(1, 1, 1, 2))
+```
+
+```
+[1] 1
+[1] 0
+```
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+$(1, 1, 2, 2)$ against $(1, 1, 1, 2)$: $E_{\text{pairs}} = 2 \times 3/6 = 1$, $\text{ARI} = (1 - 1)/(2.5 - 1) = 0$, Rand index $3/6$
+:::
+
+::: notes
+The display is the chapter's expected number of pairs together in both partitions under a random assignment of the second, with its cluster sizes fixed; its derivation is on the optional slide Adjusted Rand index: expected pairs. Two checks. Relabeling a partition changes nothing: the first call gives 1. For the four observations (1, 1, 2, 2) against (1, 1, 1, 2), one pair is together in both, the first partition has 2 pairs together and the second 3, so E_pairs = 2 times 3 over 6 = 1 and the ARI is (1 - 1) over (2.5 - 1) = 0, although the Rand index is 3 over 6. The function ari is the chapter's chunk ari, ten lines of base R with its comment: the table of the two partitions, the three counts of pairs together, E_pairs, the maximum (the average of the two counts) and the ratio; it is not on a slide.
+:::
+
+## Agreement table
+
+::: {style="font-size: 0.8em"}
+
+|Decision           |Choice                                  | Cluster sizes| ARI with reference|
+|:------------------|:---------------------------------------|-------------:|------------------:|
+|None (reference)   |K-means, standardized, Euclidean, K = 3 |    47, 41, 13|               1.00|
+|Features           |Raw units, no log, not standardized     |    45, 37, 19|               0.24|
+|Features           |Standardized, Mass not logged           |    46, 43, 12|               0.76|
+|Features           |Size measurements only                  |    35, 34, 32|               0.42|
+|Algorithm          |Complete linkage                        |     86, 11, 4|               0.21|
+|Algorithm          |Average linkage                         |      97, 3, 1|               0.00|
+|Algorithm          |Single linkage                          |      97, 3, 1|               0.00|
+|Dissimilarity      |Complete linkage, correlation-based     |    52, 30, 19|               0.36|
+|Number of clusters |K = 2                                   |        87, 14|               0.31|
+|Number of clusters |K = 4                                   | 43, 41, 13, 4|               0.76|
+
+:::
+
+::: notes
+Each row is a clustering obtained by changing one decision of the reference clustering, and its ARI with the reference. The ARI with the reference ranges from 0.00 (Average linkage and Single linkage) to 0.76 (Standardized, Mass not logged, and K = 4). No row is correct and the others wrong: each answers a slightly different question about the same scats. If Partitions: features and K is dropped, say: in raw units the partition is driven by the measurements with the largest standard deviations, Mass and Diameter (9.0 and 3.9 in their own units), and size alone gives different groups again.
+:::
+
+# Number of clusters
+
+::: notes
+The data are the 101 scats with six standardized features. This part asks how to choose K: why the within-cluster sum of squares cannot, and the silhouette width, whose average over the observations is one criterion.
+:::
+
+## Within-cluster variation
+
+::: {style="font-size: 0.7em"}
+WSS of the K-means clustering of the scats, $K = 1, \ldots, 10$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$\text{WSS} = \frac{1}{2}\sum_{k=1}^K W(C_k) = \sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2,$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $W(C_k)$ — within-cluster variation of cluster $k$
+- $\bar x_{C_k}$ — centroid of cluster $k$
+- WSS — `kmeans()`'s `tot.withinss`
+:::
+
+::: notes
+The figure on the next slide plots the within-cluster sum of squares of the K-means clustering of the scats for K = 1, ..., 10, as in the K-Means Clustering lecture, where W(C_k) is the within-cluster variation of cluster k and the bar x is its centroid. kmeans() reports WSS as tot.withinss.
+:::
+
+## Within-cluster variation: WSS
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/elbow-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+The curve falls at every step, by 21% from K = 1 to K = 2, 19% from 2 to 3 and 17% from 3 to 4, then by smaller proportions, down to 6% from 9 to 10. It bends gradually, with no sharp elbow. An elbow, a K after which the curve flattens, is a judgment read from a picture, as the scree plot's elbow was in the principal components lecture. WSS cannot choose K by itself, because its minimum never increases with K. If Within-cluster variation: proof is dropped, say: given the best partition into K clusters, split one cluster with at least two distinct points into two. Each part's sum of squared distances to its own mean is at most its sum of squared distances to the old centroid, because a mean minimizes the sum of squared distances, so K + 1 clusters can always do at least as well, and K = n, each observation alone, gives 0. K-means finds a local minimum, so a computed curve can rise slightly, but the criterion it estimates does not.
+:::
+
+## Within-cluster variation: proof
+
+::: {.incremental style="font-size: 0.7em"}
+- Best partition into $K$ clusters: split one cluster with at least two distinct points into two
+- Each part's sum of squared distances to its own mean is at most that to the old centroid: a mean minimizes the sum of squared distances
+- So $K + 1$ clusters do at least as well: the minimum WSS never increases with $K$; $K = n$ gives 0
+- Elbow: the $K$ after which the curve flattens, a judgment read from a picture
+:::
+
+::: notes
+WSS cannot choose K by itself, because its minimum never increases with K. Given the best partition into K clusters, split one cluster with at least two distinct points into two. Each part's sum of squared distances to its own mean is at most its sum of squared distances to the old centroid, because a mean minimizes the sum of squared distances, so K + 1 clusters can always do at least as well, and K = n, each observation alone, gives 0. K-means finds a local minimum, so a computed curve can rise slightly, but the criterion it estimates does not. An elbow, a K after which the curve flattens, is a judgment read from a picture, as the scree plot's elbow was in the principal components lecture. If this slide is dropped, say these sentences on Within-cluster variation: WSS.
+:::
+
+## Silhouette
+
+::: {style="font-size: 0.7em"}
+For observation $i$ in cluster $C_k$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$a_i = \frac{1}{|C_k| - 1}\sum_{i' \in C_k,\, i' \ne i} d(x_i, x_{i'}), \qquad b_i = \min_{l \ne k}\frac{1}{|C_l|}\sum_{i' \in C_l} d(x_i, x_{i'}),$$
+
+$$s_i = \frac{b_i - a_i}{\max(a_i, b_i)},$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $d(x_i, x_{i'})$ — dissimilarity, here Euclidean distance between standardized features
+- $a_i$ — mean dissimilarity from $i$ to the other observations of its own cluster
+- $b_i$ — mean dissimilarity from $i$ to the nearest other cluster
+- $s_i$ — **silhouette width** of observation $i$ ($s_i = 0$ if $i$ is alone in its cluster)
+- $\bar s = \frac{1}{n}\sum_i s_i$ — **average silhouette width**; the $K$ with the largest $\bar s$ is a candidate choice
+:::
+
+::: notes
+A criterion that can choose K must penalize clusters that are close to each other, not only reward clusters that are tight. For observation i in cluster C_k, a_i is the mean dissimilarity from i to the other observations of its own cluster, and b_i the mean dissimilarity from i to the observations of the nearest other cluster, the smallest such mean over the other clusters. s_i is the silhouette width of observation i, with s_i = 0 by convention when i is alone in its cluster. s_i lies between -1 and 1. Near 1, i is much closer to its own cluster than to any other; near 0, it sits between two clusters; negative, it is closer on average to another cluster than to its own. The average silhouette width summarizes a whole clustering, and the K with the largest average is a candidate choice.
+:::
+
+## Silhouette: code
+
+::: {.code-med}
+```r
+# Silhouette width of observation i, from the matrix of dissimilarities.
+D <- as.matrix(dist(X))
+silhouette_i <- function(i, cluster) {
+  others <- setdiff(seq_along(cluster), i)
+  means <- tapply(D[i, others], cluster[others], mean)
+  a <- means[[as.character(cluster[i])]]
+  b <- min(means[names(means) != as.character(cluster[i])])
+  (b - a) / max(a, b)
+}
+sapply(1:5, silhouette_i, cluster = km$cluster)
+```
+
+```
+[1]  0.35115974  0.32338483  0.08701436  0.06001322 -0.01190417
+```
+
+```r
+sil <- silhouette(km$cluster, dist(X))
+sil[1:5, "sil_width"]
+```
+
+```
+[1]  0.35115974  0.32338483  0.08701436  0.06001322 -0.01190417
+```
+:::
+
+::: notes
+The silhouette width of scat i under the reference clustering, from the definition: the first chunk computes it for scats 1 to 5 from the matrix of dissimilarities. cluster::silhouette() gives the same values in its sil_width column: the second chunk, the call a student would type. The cluster package is attached in the chapter's packages chunk.
+:::
+
+## Silhouette: widths
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/silhouette-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+The figure draws s_i for every scat under the reference clustering, one bar per scat, sorted within each cluster. The average silhouette width is 0.21, and 3 of the 101 scats have s_i < 0, closer on average to another cluster than to their own. The mean width is largest in cluster 2, 0.23, and smallest in cluster 1, 0.18. No width exceeds 0.42, far from the values near 1 of observations deep inside well-separated clusters.
+:::
+
+## Average silhouette width
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/avg-sil-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+The figure plots the average silhouette width of the K-means clustering for K = 2, ..., 10. It is largest at K = 2, 0.35, and next at K = 4, 0.22; at K = 3 it is 0.21. All are low. The rule of thumb of Kaufman and Rousseeuw (1990), for the silhouette of Rousseeuw (1987), reads an average width of 0.25 or less as no substantial structure and 0.26 to 0.50 as weak structure that could be artificial: K = 2 falls in the weak band, and every other K in the band of no substantial structure.
+:::
+
+## Average silhouette width: species
+
+::: {style="font-size: 1.6em"}
+```
+       Species
+Cluster bobcat coyote gray_fox
+      1     56     13       18
+      2      0     14        0
+```
+:::
+
+::: notes
+The silhouette's choice, K = 2, against the species. Its smaller cluster is the high-isotope coyote cluster, 14 scats, all of them coyotes. The criterion found the clearest group in the scatterplots, a group within one species, and nothing that separates bobcats from gray foxes.
+:::
+
+# Stability
+
+::: notes
+The data are the 101 scats with six standardized features. A clustering describes these n scats; this part asks whether a clustering of a somewhat different sample finds the same groups.
+:::
+
+## Subsamples
+
+::: {.incremental style="font-size: 0.8em"}
+1. Draw a **subsample** of 80% of the observations, without replacement
+2. Recluster the subsample with the same features, algorithm and $K$
+3. Compare its clustering with the original clustering of the same observations by the adjusted Rand index
+:::
+
+::: {.fragment style="font-size: 0.8em"}
+Repeat $B$ times ($B$ subsamples): $B$ values of the ARI; the more of them near 1, the more **stable** the clustering
+:::
+
+::: notes
+A clustering describes these n scats. If the same groups exist in the population the scats came from, a clustering of a somewhat different sample should find them again. The data provide such samples. The 80% is a convention, not a derived value. Repeating this B times gives B values of the ARI; the more of them near 1, the more stable the clustering. Here B is the number of subsamples; in earlier lectures it was the number of bootstrap samples and of trees. Bootstrap samples are a common alternative, but a bootstrap sample repeats observations: a copy is at dissimilarity 0 from its original (hierarchical clustering fuses them first) and K-means counts it twice, which makes the clusters look tighter. Subsampling without replacement avoids this, at the price of clustering fewer observations. The features are standardized once, on all n scats, and reused in every subsample.
+:::
+
+## Subsamples: code
+
+::: {.code-med}
+```r
+# Number of subsamples, and the fraction of the scats in each.
+B <- 100
+frac_sub <- 0.8
+size_sub <- round(frac_sub * n)
+```
+
+```r
+# Recluster B subsamples of 80% of the scats; compare each with the
+# reference clustering of the same scats.
+set.seed(seed)
+stability_ref <- replicate(B, {
+  rows <- sample(n, size_sub)
+  fit <- kmeans(X[rows, ], centers = 3, nstart = 25)
+  ari(fit$cluster, km$cluster[rows])
+})
+summary(stability_ref)
+```
+
+```
+   Min. 1st Qu.  Median    Mean 3rd Qu.    Max. 
+ 0.2282  0.5221  0.7684  0.6962  0.8810  1.0000 
+```
+:::
+
+::: notes
+The loop for the reference clustering, with B = 100: each of the B subsamples is reclustered with K = 3 from 25 random starts and compared with the reference clustering of the same scats by the ARI. The summary is of the 100 ARI values: they run from 0.2282 to 1.0000, with median 0.7684. The code uses n, X, km, seed and ari, which the chapter defines earlier.
+:::
+
+## Varying K
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/stability-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+The figure repeats the loop for each K = 2, ..., 6 and draws the distribution of the 100 ARI values of each, as violins with lines at the quartiles and the median. The median ARI is 1.00 for K = 2, 0.77 for K = 3 and 0.96 for K = 4, and 0.52 and 0.61 for K = 5 and 6. The median hides the shape at K = 2: most subsamples reproduce the split exactly, but 27% give an ARI below 0.5, subsamples in which the two clusters divide the scats some other way. With K = 3, the reference, 59% of the subsamples give an ARI below 0.8, and the reference is less stable than K = 4. A cluster that appears in some subsamples and not in others is a feature of this particular sample, not of the population, and should not be reported as a group. Stability is necessary, not sufficient: a stable clustering can still be a stable way of cutting up data that have no groups, as the next part shows.
+:::
+
+# Validation
+
+::: notes
+The data are the 101 scats, with the species back in play to judge the clusterings. This part separates internal from external validation, compares the reference clustering with the species, and clusters permuted data to see what a clustering of data with no groups looks like.
+:::
+
+## Internal and external validation
+
+::: {.incremental style="font-size: 0.8em"}
+- **Internal validation**: judges a clustering from the features alone (WSS, silhouette widths, stability); always available
+- **External validation**: compares the clustering with labels recorded independently of the features, here the DNA species, by the adjusted Rand index; rarely possible
+:::
+
+::: notes
+Internal validation judges a clustering from the features alone: the within-cluster sum of squares, the silhouette widths, the stability. It is always available, and it can only say how well the clusters fit the features. External validation compares the clustering with labels recorded independently of the features, here the DNA species, by the adjusted Rand index. It answers whether the clusters are the groups someone cares about, and it is possible here only because these scats were identified by DNA. A clustering is used precisely when no such labels exist, so in real use external validation is rarely possible.
+:::
+
+## Reference clustering and species
+
+::: {style="font-size: 1.6em"}
+```
+       Species
+Cluster bobcat coyote gray_fox
+      1     21      3       17
+      2     35     11        1
+      3      0     13        0
+```
+:::
+
+::: notes
+The reference clustering against the species. The next slide gives the ARI with the species of every clustering of the decisions table.
+:::
+
+## ARI with species
+
+::: {style="font-size: 0.8em"}
+
+|Decision           |Choice                                  | ARI with species|
+|:------------------|:---------------------------------------|----------------:|
+|None (reference)   |K-means, standardized, Euclidean, K = 3 |             0.23|
+|Features           |Raw units, no log, not standardized     |             0.08|
+|Features           |Standardized, Mass not logged           |             0.16|
+|Features           |Size measurements only                  |             0.07|
+|Algorithm          |Complete linkage                        |             0.22|
+|Algorithm          |Average linkage                         |             0.06|
+|Algorithm          |Single linkage                          |             0.06|
+|Dissimilarity      |Complete linkage, correlation-based     |             0.15|
+|Number of clusters |K = 2                                   |             0.22|
+|Number of clusters |K = 4                                   |             0.21|
+
+:::
+
+::: notes
+No clustering recovers the species well. The reference clustering's ARI with the species is 0.23, and the other rows range from 0.06 to 0.22. Across K = 2, ..., 10, K-means reaches at most 0.27, at K = 5. The internal criteria preferred K = 2 and the high-isotope coyote cluster; the species are not the dominant structure in these measurements.
+:::
+
+## Permuted data
+
+::: {.panel-tabset .sq-tabs}
+
+### Clusters
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/perm-cluster-figure-1.png)
+
+### Silhouette
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/perm-sil-figure-1.png)
+
+:::
+
+::: notes
+A clustering algorithm returns K clusters whatever the data. To see what a clustering of data with no groups looks like, permute each feature's column of the scats separately: every feature keeps its exact values and distribution, but the association between features is destroyed, so only what each feature's own distribution can do (a heavy tail, a second mode) is left. The first tab shows one such permuted data set clustered exactly as the reference was; the second compares the average silhouette width of the scats with that of 20 permuted data sets. K-means cuts the permuted data into three clusters just as readily as the scats. With K = 3, the 20 permuted data sets have average silhouette widths from 0.15 to 0.26, against 0.21 for the scats, and 10% of them score at least as high as the scats. The scats stand clearly above the permuted data only at K = 2, by 0.17; at K = 3 and 4 the margin is 0.03 and 0.03, and from K = 5 on the permuted data score about as high or higher. The comparison with permuted data is a baseline for an internal criterion, from 20 permutations, so its percentages are rough. At K = 3 the scats' average silhouette width exceeds the permuted data's by 0.03, with 10% of the permuted data sets scoring as high, so the three clusters are only slightly better separated than those of data whose features are unrelated. If Permuted data: stability is dropped, say: at K = 3 the two criteria disagree: the scats' median subsample ARI, 0.77, is higher than that of every permuted data set, so the partition is more reproducible than a cut of unrelated features; but averaged over the permuted data sets, the median subsample ARI is largest at K = 6, 0.67, and on single permuted data sets it ranges from 0.42 to 0.93 at that K: on some data sets without associations between features, K-means cuts the points nearly the same way every time, because the cut follows the shape of the cloud of points, not groups in it.
+:::
+
+## Permuted data: stability
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/perm-stab-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+The median subsample ARI against K for the scats and, averaged over the 20 permuted data sets, for the permuted data. Averaged over the permuted data sets, the median subsample ARI is largest at K = 6, 0.67, and on single permuted data sets it ranges from 0.42 to 0.93 at that K: on some data sets without associations between features, K-means cuts the points nearly the same way every time, because the cut follows the shape of the cloud of points, not groups in it. At K = 3 the scats' median subsample ARI, 0.77, is higher than that of every permuted data set, so the partition is more reproducible than a cut of unrelated features, while the average silhouette width exceeds that of the permuted data by only 0.03: the two criteria disagree. The comparison is from 20 permutations, so its percentages are rough. If this slide is dropped, say these sentences on Permuted data.
+:::
+
+# Principal component scores
+
+::: notes
+Optional section (4.5 minutes, the third to drop). The scores of the principal component plane drawn throughout this lecture can themselves be the features of a clustering. This part clusters on the first M scores, shows that all p scores change nothing, and compares the partitions. If it is dropped, say on Checklist the sentences in the notes of Preserved distances: first M scores.
+:::
+
+## Score-based clustering
+
+::: {.panel-tabset .sq-tabs}
+
+### Standardized features
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/pc-reference-figure-1.png)
+
+### M = 1
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/pc-m1-figure-1.png)
+
+### M = 2
+
+![](../_freeze/12-unsupervised/30-clustering-in-practice/figure-html/pc-m2-figure-1.png)
+
+:::
+
+::: notes
+The tabs repeat the reference clustering, then K-means with K = 3 on the first M = 1 and M = 2 principal component scores, drawn on the same plane. With M = 1 the clusters are three bands of the first score, cut by vertical lines; with M = 2 they are regions of the plane, drawn exactly as K-means sees them. The reference clustering, which uses all six features, has a few scats sitting among another cluster's on this plane, because it also separates scats along directions the plane does not show.
+:::
+
+## Preserved distances
+
+::: {style="font-size: 0.8em"}
+$$\left\|z_i - z_{i'}\right\|^2 = \left(x_i - x_{i'}\right)^\top\boldsymbol{\Phi}\boldsymbol{\Phi}^\top\left(x_i - x_{i'}\right) = \left\|x_i - x_{i'}\right\|^2.$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $z_i = \boldsymbol{\Phi}^\top x_i$ — scores of scat $i$
+- $\boldsymbol{\Phi}$ — $p \times p$ orthogonal matrix of loading vectors
+:::
+
+::: notes
+Keeping all p components changes nothing. An orthogonal transformation preserves every Euclidean distance, so every Euclidean clustering of all p scores is the clustering of the standardized features. Keeping only the first M < p scores drops the terms of the last p - M components from every squared distance: the clustering then ignores whatever separates the observations in the low-variance directions, which may be noise or may be the groups.
+:::
+
+## Preserved distances: first M scores
+
+|  M| Cumulative PVE| ARI with reference| ARI with species|
+|--:|--------------:|------------------:|----------------:|
+|  1|            32%|               0.52|             0.25|
+|  2|            55%|               0.63|             0.27|
+|  3|            70%|               0.72|             0.24|
+|  4|            84%|               0.88|             0.20|
+|  5|            92%|               0.96|             0.22|
+|  6|           100%|               1.00|             0.23|
+
+::: notes
+On the scats, distances on all p scores and on the features agree to within 2.7 times 10 to the minus 15, and the clustering on all p scores has ARI 1.00 with the reference. The clustering on the first M = 2 scores, which carry 55% of the variance, has ARI 0.63 with the reference. Clustering on scores is one more feature decision (decision 1 of the four), and the table shows it changes the partition. If the Principal component scores section is dropped, say this on Checklist, under Features: clustering on all p principal component scores is the same as clustering the standardized features, and on the first M it is a different choice of features.
+:::
+
+# Clustering and classification
+
+::: notes
+Optional section (3.5 minutes, the last to drop). The species is recorded for every scat, so the same features can instead train a classifier. This part fits linear discriminant analysis, from the LDA lecture, and compares it with the clustering. If it is dropped, say on Description, not discovery the sentences in the notes of Labeled scats: comparison.
+:::
+
+## Labeled scats
+
+::: {.code-med}
+```r
+# LDA of species on the six standardized features, leave-one-out CV.
+scat_features <- data.frame(Species = scat$Species, X)
+lda_cv <- MASS::lda(Species ~ ., data = scat_features, CV = TRUE)
+table(Predicted = lda_cv$class, Species = scat$Species)
+```
+
+```
+          Species
+Predicted  bobcat coyote gray_fox
+  bobcat       55      7        9
+  coyote        0     17        1
+  gray_fox      1      3        8
+```
+:::
+
+::: notes
+The species is recorded for every scat, so the same features can instead train a classifier. Linear discriminant analysis, from the LDA lecture, with its error rate estimated by leave-one-out cross-validation (CV = TRUE). The printout is the confusion table of the leave-one-out predictions against the species.
+:::
+
+## Labeled scats: comparison
+
+::: {style="font-size: 0.8em"}
+
+|                  |K-means, K = 3                    |LDA                            |Always most common            |
+|:-----------------|:---------------------------------|:------------------------------|:-----------------------------|
+|Uses the species  |No (only to label clusters)       |Yes, to fit                    |Only its counts               |
+|Question answered |What groups do the features form? |Which species left a new scat? |Which species is most common? |
+|ARI with species  |0.23                              |0.48 (leave-one-out)           |0.00                          |
+|Error rate        |32% (resubstitution)              |21% (leave-one-out)            |45%                           |
+
+:::
+
+::: notes
+The two methods answer different questions. LDA is told the species and looks for the directions in feature space that separate them; its leave-one-out error rate is 21%, and the ARI of its leave-one-out predictions with the species is 0.48. K-means minimizes the within-cluster sum of squares without being told the species, so it splits the scats along their largest differences, which on these scats are size and the isotope ratios, not species. Labeling each K-means cluster with its most common species gives an error rate of 32%. That is a resubstitution error: the labels were chosen using the species of all 101 scats and scored on the same scats, which favors K-means, so LDA's advantage is if anything understated. Two clusters get the label bobcat, so gray_fox is never predicted. Assigning every scat the most common species, bobcat, gives an error rate of 45%, the baseline both methods should be read against. When labels exist and the goal is to predict them, a classifier is the right tool; clustering is for when there are none.
+:::
+
+# Reporting
+
+::: notes
+The data are the clusterings of this lecture. This part lists what a report of a clustering must state and what a clustering is, and is not, evidence of.
+:::
+
+## Checklist
+
+::: {style="font-size: 0.7em"}
+- **Features**: which explanatory variables, how transformed and how missing values were handled (here, complete cases and which observations that removed)
+- **Scaling**: whether and how the features were standardized
+- **Dissimilarity**: Euclidean or another
+- **Algorithm**: K-means (with the number of random starts) or hierarchical clustering with its linkage; the seed
+- **$K$ and how it was chosen**: the criteria computed, what each recommended and any outside knowledge used
+- **Stability**: how the clustering held up over subsamples
+- **Validation**: which internal criteria were computed, whether they beat permuted data and whether any external labels were available
+:::
+
+::: notes
+A clustering is reproducible and interpretable only if the report states these seven things. In this lecture the reference clustering used outside knowledge (three species) to choose K, and the complete cases removed 7 gray foxes, 1 bobcat and 1 coyote; a report says both. If the Principal component scores section is dropped, say here, under Features: clustering on all p principal component scores is the same as clustering the standardized features, because an orthogonal transformation preserves every Euclidean distance; on the first M scores it is a different choice of features, and it changes the partition (the first M = 2 scores carry 55% of the variance and give a clustering with ARI 0.63 with the reference).
+:::
+
+## Description, not discovery
+
+::: {.incremental style="font-size: 0.8em"}
+- A clustering is a description of a sample under the analyst's choices
+- It always returns $K$ clusters, and the partition moves with every decision
+- Clusters are not evidence that observations come in natural kinds
+- Clusters of people are labels the analysis created: acting on them can stereotype or misallocate people who differ little from those in the next cluster
+:::
+
+::: notes
+A clustering is a description of a sample under the analyst's choices. It always returns K clusters, and the earlier parts show the partition moving with every decision and, for these scats, scoring only slightly better than permuted data at the K that matches the number of species. Clusters are not evidence that the observations come in natural kinds. That matters when the observations are people: clusters of customers, patients or students are labels the analysis created, and treating them as real types, and acting on them, can stereotype or misallocate people who differ little from those in the next cluster. If the Clustering and classification section is dropped, say here: a classifier answers a different question from a clustering. It predicts known labels, where a clustering describes groups in the features. With the species known, linear discriminant analysis has a leave-one-out error rate of 21%, against 45% for assigning every scat the most common species, and its leave-one-out predictions have ARI 0.48 with the species, where the reference clustering has 0.23. When labels exist and the goal is to predict them, a classifier is the right tool; clustering is for when there are none.
+:::
+
+## Conclusion
+
+- Every clustering rests on decisions the data do not make
+- The adjusted Rand index measures how much a partition moves when one decision changes
+- The within-cluster sum of squares cannot choose $K$; the average silhouette width is one criterion
+- Unstable clusters should not be reported
+- A clustering returns clusters even when the data have none: judge internal criteria against permuted data
+- Report every decision, how $K$ was chosen, the stability and what was validated: clusters describe, they do not discover
+
+::: notes
+Every clustering rests on decisions the data do not make: the features and their scaling, the dissimilarity, the algorithm and the number of clusters K. The adjusted Rand index compares two partitions of the same observations through the pairs of observations they put together, corrected for the agreement expected by chance, so it measures how much a partition moves when one decision changes. The within-cluster sum of squares decreases as K grows and cannot choose K by itself. The silhouette width compares each observation's mean dissimilarity to its own cluster with that to the nearest other cluster, and the average silhouette width is one criterion for K. Reclustering subsamples and comparing them with the original clustering by the adjusted Rand index measures stability, and unstable clusters should not be reported. Internal criteria judge a clustering from the features alone; external validation against independent labels is rarely possible, since a clustering is used when there are no labels. A clustering algorithm returns clusters even when the data have none, so internal criteria are judged against data whose features have been permuted to remove their associations. Clustering on all principal component scores is the same as clustering the standardized features, and on the first M it is a different choice of features; a classifier answers a different question from a clustering: it predicts known labels, where a clustering describes groups in the features (both from optional slides). A responsible report states every decision, how K was chosen, the stability and what was and was not validated, and presents the clusters as a description rather than a discovery of natural kinds.
+
+This lecture closes the three clustering lectures.
+:::

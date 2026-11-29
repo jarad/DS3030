@@ -1,0 +1,1321 @@
+# K-Means Clustering
+
+[Slides for this lecture](10-k-means-clustering_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+theme_set(theme_bw())
+
+# Seed: the date this file was created. set.seed(seed) precedes every
+# random start.
+seed <- 20261129
+set.seed(seed)
+
+# Printed output wraps at 80 characters.
+options(width = 80)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits, big.mark = ",")
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A count with thousands separators, for prose.
+big <- function(x) {
+  format(x, big.mark = ",", scientific = FALSE)
+}
+
+# A number in LaTeX scientific notation, for use inside $...$.
+sci <- function(x, digits = 1) {
+  e <- floor(log10(abs(x)))
+  mantissa <- formatC(x / 10^e, format = "f", digits = digits)
+  sprintf("%s \\times 10^{%d}", mantissa, e)
+}
+
+# Color-blind-friendly (Okabe-Ito) colors and distinct shapes, one per
+# cluster, numbered in order of increasing eruption duration.
+cluster_colors <- c("#E69F00", "#0072B2", "#009E73", "#D55E00", "#CC79A7")
+cluster_shapes <- c(16, 17, 15, 18, 8)
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **explain** why clustering has no response and therefore no test error,
+**define** the Euclidean distance between two observations, and **explain**
+why the features are standardized before distances are computed,
+- **define** the within-cluster variation $W(C_k)$ and the K-means problem,
+**derive** the identity between the pairwise form of $W(C_k)$ and twice the
+sum of squared distances to the centroid, and **explain** why the problem
+cannot be solved by trying every partition,
+- **describe** the K-means algorithm, **prove** that neither of its two
+steps can increase the within-cluster sum of squares, and **explain** why
+it stops at a local optimum that depends on the random start,
+- **fit** K-means with `kmeans()` using several random starts, and
+**interpret** the centroids and cluster sizes in the units of the data,
+- **explain** why the within-cluster sum of squares cannot choose $K$, and
+- **derive** that each boundary between two K-means clusters is the
+perpendicular bisector of their centroids, **relate** K-means to linear
+discriminant analysis with a common spherical covariance and unknown
+classes, and **identify** cluster shapes K-means cannot find.
+:::
+
+This is the first of three lectures on clustering. Every method so far in
+the course had a response $Y$ and used the features to predict it.
+Clustering has no response: it looks for groups among the observations using
+the features alone. This lecture covers K-means clustering, ISLR2 Section
+12.4.1; the next covers hierarchical clustering, and the third the practical
+questions of choosing the number of clusters and checking a clustering.
+
+## Old Faithful eruptions
+
+### Data
+
+**Question.** Old Faithful, a geyser in Yellowstone National Park, erupts
+every hour or two. Do its eruptions come in distinct kinds, and can an
+algorithm find them from two measurements alone, without being told what the
+kinds are?
+
+**Data.** `datasets::faithful` records `r nrow(faithful)` eruptions of Old
+Faithful. The observations are **eruptions**, and the two explanatory
+variables, both in minutes, are
+
+- `eruptions`, the duration of the eruption, and
+- `waiting`, the waiting time from this eruption to the next one.
+
+```{r faithful-data}
+# The first eruptions, and the size of the data.
+head(faithful, 3)
+dim(faithful)
+```
+
+### Two groups
+
+The figure plots waiting time against duration for every eruption.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r faithful-plot}
+#| output: false
+# Means and standard deviations of the two explanatory variables.
+means <- colMeans(faithful)
+sds <- apply(faithful, 2, sd)
+
+# Axes in minutes: duration every minute, waiting every 10 minutes, minor
+# lines midway. One standard deviation of each explanatory variable is drawn
+# the same length, so that distances between the standardized features
+# (defined below) look right on the page.
+x_scale <- scale_x_continuous(breaks = seq(2, 5, by = 1),
+                              minor_breaks = seq(1.5, 5.5, by = 1))
+y_scale <- scale_y_continuous(breaks = seq(40, 100, by = 10),
+                              minor_breaks = seq(45, 95, by = 10))
+x_limits <- c(1.4, 5.4)
+y_limits <- c(40, 98)
+sd_ratio <- sds[["eruptions"]] / sds[["waiting"]]
+
+# Title shared by every figure of the eruptions.
+title_all <- paste(nrow(faithful), "eruptions")
+
+# The eruptions' axes, with any legend in the upper-left corner, where no
+# eruption falls.
+eruption_frame <- function() {
+  list(x_scale,
+       y_scale,
+       coord_fixed(ratio = sd_ratio,
+                   xlim = x_limits,
+                   ylim = y_limits,
+                   expand = FALSE),
+       labs(x = "Duration (minutes)",
+            y = "Waiting time (minutes)",
+            title = title_all),
+       theme(legend.position = "inside",
+             legend.position.inside = c(0.02, 0.98),
+             legend.justification = c(0, 1),
+             legend.background = element_rect(color = "grey70")))
+}
+
+# All eruptions.
+faithful_plot <- ggplot(faithful, aes(x = eruptions, y = waiting)) +
+  geom_point(alpha = 0.6) +
+  eruption_frame()
+
+# The empty band between the groups: durations from 2.5 to 3.5 minutes.
+n_middle <- sum(faithful$eruptions > 2.5 & faithful$eruptions < 3.5)
+```
+:::
+
+```{r faithful-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+faithful_plot
+```
+
+A person sees two groups: short eruptions of about two minutes followed by
+waits of about 55 minutes, and long eruptions of about four and a half
+minutes followed by waits of about 80 minutes. Only `r n_middle` of the
+`r nrow(faithful)` eruptions last between 2.5 and 3.5 minutes. The group of
+long eruptions holds more eruptions. The question for this
+lecture is whether an algorithm, given only the two columns, finds the same
+two groups.
+
+### Unsupervised learning
+
+Every earlier method was **supervised**: each training observation had a
+response $y_i$, a fit was judged by how well it predicted the response of
+test observations, and cross-validation estimated that test error.
+**Clustering** is **unsupervised**: there is only the $n \times p$ matrix of
+features, with $n = `r nrow(faithful)`$ eruptions and $p = 2$ here. A
+clustering assigns each observation to one of $K$ groups, the **clusters**.
+Here $K$ is the number of clusters; it was the number of classes in the
+discriminant analysis lectures and the number of neighbors in KNN.
+
+Without a response there is no test error, so there is no training and test
+split in this unit, and cross-validation of a prediction does not apply.
+Whether a clustering is any good is a different question, taken up in the
+third lecture. The principal components lecture was unsupervised in the same
+sense: its components were computed without the response.
+
+## Dissimilarity
+
+### Euclidean distance
+
+In the scatter plot, eruptions of the same kind lie close together on the
+page. A clustering puts similar observations together, so it needs that
+closeness as a number, a **dissimilarity** $d(x_i, x_{i'})$ between two
+observations. K-means uses the square of the **Euclidean distance**
+
+$$d(x_i, x_{i'}) = \left\|x_i - x_{i'}\right\| = \left[\sum_{j=1}^p\left(x_{ij} - x_{i'j}\right)^2\right]^{1/2},$$
+
+where
+
+- $x_i = \left(x_{i1}, \ldots, x_{ip}\right)^\top$ is the vector of
+features of observation $i = 1, \ldots, n$, a column without a leading 1,
+and
+- $x_{ij}$ is feature $j = 1, \ldots, p$ of observation $i$, with $p$ the
+number of features.
+
+This is the distance KNN used to find neighbors. Each feature contributes its
+squared difference, so a feature whose values are spread over a wide range
+contributes more to the distance than one whose values are close together.
+
+### Scale
+
+Both explanatory variables are in minutes, but they spread very differently:
+the standard deviation of duration is `r fmt(sds[["eruptions"]])` minutes
+and that of waiting time `r fmt(sds[["waiting"]])` minutes. The figure marks
+one eruption and the 20 eruptions nearest to it, first by the Euclidean
+distance in minutes and then by the Euclidean distance between standardized
+features. The marked eruption is the long eruption (longer than 3 minutes)
+whose 20 nearest eruptions in minutes include the most short ones, chosen to
+show the largest difference between the two distances.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r neighbors}
+#| output: false
+# Explanatory variables in minutes, and the standardized features.
+raw <- as.matrix(faithful)
+x <- scale(raw)
+
+# Indices of the n_near eruptions nearest to eruption i in matrix m.
+n_near <- 20
+nearest <- function(m, i) {
+  dist2 <- colSums((t(m) - m[i, ])^2)
+  dist2[i] <- Inf
+  order(dist2)[seq_len(n_near)]
+}
+
+# The marked eruption: among those longer than 3 minutes, the one whose
+# nearest eruptions in minutes include the most shorter than 3 minutes.
+long_rows <- which(raw[, "eruptions"] > 3)
+n_short_near <- sapply(long_rows, function(i) {
+  sum(raw[nearest(raw, i), "eruptions"] < 3)
+})
+marked <- long_rows[which.max(n_short_near)]
+
+# Neighbors of the marked eruption on each scale.
+near_raw <- nearest(raw, marked)
+near_std <- nearest(x, marked)
+short_raw <- sum(raw[near_raw, "eruptions"] < 3)
+short_std <- sum(raw[near_std, "eruptions"] < 3)
+
+# Share of the mean squared distance between two eruptions, in minutes, that
+# comes from waiting time: the mean squared difference of a variable over all
+# pairs is twice its variance.
+waiting_share <- sds[["waiting"]]^2 / sum(sds^2)
+
+# The marked eruption, its neighbors, and the rest.
+role_levels <- c("Marked eruption", "20 nearest", "Other eruptions")
+neighbor_plot <- function(near) {
+  role <- rep("Other eruptions", nrow(raw))
+  role[near] <- "20 nearest"
+  role[marked] <- "Marked eruption"
+  d <- mutate(faithful, role = factor(role, levels = role_levels)) |>
+    arrange(desc(role))
+  ggplot(d, aes(x = eruptions, y = waiting,
+                color = role, shape = role, size = role)) +
+    geom_point() +
+    scale_color_manual(values = c("black", "#D55E00", "grey65")) +
+    scale_shape_manual(values = c(4, 17, 16)) +
+    scale_size_manual(values = c(4, 2, 1.5)) +
+    eruption_frame() +
+    labs(color = NULL, shape = NULL, size = NULL)
+}
+neighbor_plots <- list(neighbor_plot(near_raw), neighbor_plot(near_std))
+```
+:::
+
+::: {.panel-tabset}
+#### Minutes
+```{r neighbors-raw-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+neighbor_plots[[1]]
+```
+
+#### Standardized
+```{r neighbors-std-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+neighbor_plots[[2]]
+```
+:::
+
+The marked eruption lasted `r fmt(raw[marked, "eruptions"], 1)` minutes and
+was followed by a wait of `r raw[marked, "waiting"]` minutes. In minutes,
+its 20 nearest
+eruptions form a horizontal band of nearly equal waiting time, and
+`r short_raw` of them are short eruptions from the other group. Waiting time
+supplies `r pct(waiting_share)` of the mean squared distance between two
+eruptions, so the distance in minutes nearly ignores duration. Standardized,
+the neighbors form a round patch, and
+`r if (short_std == 0) "none" else short_std` of them are short eruptions.
+
+### Standardized features
+
+The features are the standardized explanatory variables,
+
+$$x_{ij} = \frac{v_{ij} - \bar v_j}{s_j},$$
+
+where
+
+- $v_{ij}$ is explanatory variable $j$ of eruption $i$ in minutes, duration
+($j = 1$) or waiting time ($j = 2$), and
+- $\bar v_j$ and $s_j$ are its mean and standard deviation over the $n$
+eruptions (divisor $n - 1$, as `scale()` and `sd()` compute).
+
+A difference of one in a feature is then a difference of one standard
+deviation in either explanatory variable. Ridge regression, the lasso,
+principal components, and support vector classifiers standardized their
+features for the same reason: each measures a size (a penalty, a variance, a
+margin, a distance) that adds up contributions from every feature. Whether
+to standardize is a judgment about what "similar" should mean: here the two
+kinds of eruption differ in both duration and waiting time, and the
+standardized distance lets both count. The figures stay in minutes, with one
+standard deviation of each explanatory variable drawn the same length, so a
+distance on the page is a distance between standardized features.
+
+## K-means problem
+
+### Candidate partitions
+
+The figure shows the eruptions and two ways of dividing them into two
+clusters: by row order (the first half of the rows of the data against the
+second half) and by duration (shorter or longer than 3 minutes). A line
+joins each eruption to its cluster's **centroid**, the mean of the cluster's
+features, marked by a cross.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r partitions}
+#| output: false
+# Centroids: the mean features of each cluster, one row per cluster.
+centroids_of <- function(x, cluster) {
+  K <- max(cluster)
+  rowsum(x, cluster) / tabulate(cluster, K)
+}
+
+# Within-cluster sum of squares: squared distances to the centroids.
+wss_of <- function(x, cluster) {
+  centroids <- centroids_of(x, cluster)
+  sum((x - centroids[cluster, ])^2)
+}
+
+# Centroids on the minutes scale.
+to_minutes <- function(centroids) {
+  minutes <- sweep(sweep(centroids, 2, sds, "*"), 2, means, "+")
+  tibble(eruptions = minutes[, 1], waiting = minutes[, 2])
+}
+
+# The two candidate partitions.
+n <- nrow(x)
+order_cluster <- if_else(seq_len(n) <= n / 2, 1, 2)
+gap_cluster <- if_else(raw[, "eruptions"] < 3, 1, 2)
+wss_order <- wss_of(x, order_cluster)
+wss_gap <- wss_of(x, gap_cluster)
+
+# Clusters as colors and shapes, with an optional line from each eruption
+# to its centroid and the centroids as crosses.
+cluster_layers <- function(cluster, centroids = NULL, segments = FALSE) {
+  d <- mutate(faithful, cluster = factor(cluster))
+  layers <- list(
+    geom_point(data = d,
+               aes(color = cluster, shape = cluster),
+               size = 1.6),
+    scale_color_manual(values = cluster_colors, name = "Cluster"),
+    scale_shape_manual(values = cluster_shapes, name = "Cluster")
+  )
+  if (!is.null(centroids)) {
+    centers <- to_minutes(centroids)
+    if (segments) {
+      ends <- mutate(d,
+                     x_end = centers$eruptions[cluster],
+                     y_end = centers$waiting[cluster])
+      segment_layer <- geom_segment(data = ends,
+                                    aes(xend = x_end, yend = y_end),
+                                    color = "grey60",
+                                    linewidth = 0.3)
+      layers <- c(list(segment_layer), layers)
+    }
+    center_layer <- geom_point(data = centers,
+                               shape = 4,
+                               size = 5,
+                               stroke = 2)
+    layers <- c(layers, list(center_layer))
+  }
+  layers
+}
+
+# Base plot for every clustering figure.
+eruption_base <- ggplot(faithful, aes(x = eruptions, y = waiting)) +
+  eruption_frame()
+
+# Tabs: the data, then each partition with its centroids.
+partition_plot <- function(cluster) {
+  eruption_base +
+    cluster_layers(cluster, centroids_of(x, cluster), segments = TRUE)
+}
+partition_plots <- list(eruption_base + geom_point(alpha = 0.6),
+                        partition_plot(order_cluster),
+                        partition_plot(gap_cluster))
+```
+:::
+
+::: {.panel-tabset}
+#### Data
+```{r partition-data-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+partition_plots[[1]]
+```
+
+#### Row order
+```{r partition-order-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+partition_plots[[2]]
+```
+
+#### Duration
+```{r partition-gap-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+partition_plots[[3]]
+```
+:::
+
+Split by row order, both centroids sit near the middle of the plot, between
+the two groups (the two crosses nearly coincide), and the lines to them are
+long. Split by duration,
+each centroid sits in the middle of one group and the lines are short. The
+sum of the squared lengths of the lines (on the standardized scale) is
+`r fmt(wss_order, 1)` for row order and `r fmt(wss_gap, 1)` for
+duration. K-means chooses the partition that makes this sum smallest.
+
+### Within-cluster variation
+
+The clusters $C_1, \ldots, C_K$ are sets of observation indices that
+**partition** $\{1, \ldots, n\}$: every observation belongs to exactly one
+cluster, $C_1 \cup \cdots \cup C_K = \{1, \ldots, n\}$ and
+$C_k \cap C_{k'} = \emptyset$ for $k \ne k'$. The **within-cluster
+variation** of cluster $C_k$ is
+
+$$W(C_k) = \frac{1}{|C_k|}\sum_{i, i' \in C_k}\sum_{j=1}^p\left(x_{ij} - x_{i'j}\right)^2,$$
+
+where
+
+- $|C_k|$ is the number of observations in cluster $k$, and
+- the sum runs over all ordered pairs $(i, i')$ of observations in $C_k$, so
+it is the sum of the squared Euclidean distances between them, divided by
+the cluster size.
+
+The **K-means problem** is to find the partition that minimizes the total
+within-cluster variation,
+
+$$\underset{C_1, \ldots, C_K}{\text{minimize}}\;\sum_{k=1}^K W(C_k).$$
+
+The pairwise form says what is minimized: clusters whose members are close to
+one another. It has a second form. Let the centroid of cluster $C_k$ be
+$\bar x_{C_k} = \left(\bar x_{k1}, \ldots, \bar x_{kp}\right)^\top$ with
+$\bar x_{kj} = \frac{1}{|C_k|}\sum_{i \in C_k}x_{ij}$, the mean of feature
+$j$ over cluster $k$. For one feature $j$, write
+$a_i = x_{ij} - \bar x_{kj}$, so that $x_{ij} - x_{i'j} = a_i - a_{i'}$ and
+$\sum_{i \in C_k}a_i = 0$. Then
+
+$$\sum_{i, i' \in C_k}\left(a_i - a_{i'}\right)^2 = \sum_{i, i' \in C_k}\left(a_i^2 + a_{i'}^2 - 2a_ia_{i'}\right) = 2\left|C_k\right|\sum_{i \in C_k}a_i^2 - 2\left(\sum_{i \in C_k}a_i\right)^2 = 2\left|C_k\right|\sum_{i \in C_k}a_i^2.$$
+
+Dividing by $|C_k|$ and summing over the features,
+
+$$W(C_k) = 2\sum_{i \in C_k}\sum_{j=1}^p\left(x_{ij} - \bar x_{kj}\right)^2 = 2\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2.$$
+
+The within-cluster variation is twice the sum of the squared distances from
+the cluster's members to its centroid, the squared lengths of the lines in
+the figure. Half the total is the **within-cluster sum of squares**,
+
+$$\text{WSS} = \frac{1}{2}\sum_{k=1}^K W(C_k) = \sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2,$$
+
+the quantity `kmeans()` reports as `tot.withinss`; minimizing $\text{WSS}$ is
+the K-means problem. The values above, `r fmt(wss_order, 1)` and
+`r fmt(wss_gap, 1)`, are WSS.
+
+### Number of partitions
+
+```{r partition-count}
+# Number of partitions of n observations into K nonempty clusters.
+n_partitions <- function(n, K) {
+  j <- 0:K
+  sum((-1)^j * choose(K, j) * (K - j)^n) / factorial(K)
+}
+
+n_partitions(20, 3)
+n_partitions(nrow(faithful), 2)
+```
+
+A problem over a finite set of partitions could be solved by computing WSS
+for each one. There are $K^n$ ways to give each of $n$ observations one of
+$K$ labels, and each partition into $K$ nonempty clusters arises from $K!$
+of them (the labels can be permuted), so the number of partitions is a
+little less than $K^n/K!$; the function above counts them exactly,
+subtracting the labelings that leave a cluster empty. Twenty observations
+have `r big(n_partitions(20, 3))` partitions into three clusters. The
+`r nrow(faithful)` eruptions have about
+$`r sci(n_partitions(nrow(faithful), 2))`$ partitions into two. Trying every
+partition is out of the question, so K-means is solved by an algorithm that
+improves one partition step by step.
+
+## K-means algorithm
+
+### Starting point
+
+The figure shows the eruptions with two of them, chosen at random, marked by
+crosses.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r start}
+#| output: false
+# The draw the K-means algorithm below makes first after set.seed(seed):
+# two distinct eruptions as starting centroids.
+x_unique <- unique(x)
+set.seed(seed)
+start_rows <- sample(nrow(x_unique), 2)
+start_centroids <- x_unique[start_rows, ]
+
+# Durations of the starting eruptions, and the group they belong to.
+start_minutes <- to_minutes(start_centroids)
+start_group <- case_when(all(start_minutes$eruptions < 3) ~ "short",
+                         all(start_minutes$eruptions > 3) ~ "long",
+                         .default = "mixed")
+other_group <- if_else(start_group == "short", "long", "short")
+
+start_plot <- eruption_base +
+  geom_point(alpha = 0.6) +
+  geom_point(data = to_minutes(start_centroids),
+             shape = 4,
+             size = 5,
+             stroke = 2)
+```
+:::
+
+```{r start-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+start_plot
+```
+
+The two starting eruptions lasted
+`r paste(fmt(start_minutes$eruptions), collapse = " and ")` minutes and
+were followed by waits of
+`r paste(round(start_minutes$waiting), collapse = " and ")` minutes: both
+are `r start_group` eruptions. They serve as the first two
+centroids.
+
+### Steps
+
+The **K-means algorithm** (Lloyd's algorithm) is
+
+1. **Start.** Choose $K$ distinct observations at random as the starting
+centroids $m_1, \ldots, m_K$.
+2. **Assign.** Assign each observation to the cluster whose centroid is
+nearest: $i \in C_k$ when $\left\|x_i - m_k\right\|$ is the smallest of
+$\left\|x_i - m_1\right\|, \ldots, \left\|x_i - m_K\right\|$.
+3. **Update.** Replace each centroid by the mean of the observations
+assigned to it, $m_k = \bar x_{C_k}$.
+4. Repeat steps 2 and 3 until the assignments stop changing.
+
+Here $m_k$ is the current centroid of cluster $k$, a point in the feature
+space; after an update it equals $\bar x_{C_k}$. ISLR2's version starts
+instead by assigning every observation to a random cluster and updating; the
+steps that follow are the same.
+
+### Implementation
+
+The algorithm is a few lines of R. It returns, for each round, the
+centroids used and the assignment they produced.
+
+```{r lloyd}
+# K-means algorithm: K clusters of the rows of the feature matrix x.
+lloyd <- function(x, K) {
+  x_unique <- unique(x)
+  centroids <- x_unique[sample(nrow(x_unique), K), , drop = FALSE]
+  cluster <- rep(0, nrow(x))
+  rounds <- list()
+  repeat {
+    dist2 <- sapply(1:K, function(k) colSums((t(x) - centroids[k, ])^2))
+    new_cluster <- max.col(-dist2, ties.method = "first")
+    if (all(new_cluster == cluster)) {
+      break
+    }
+    cluster <- new_cluster
+    rounds <- c(rounds, list(list(centroids = centroids, cluster = cluster)))
+    centroids <- rowsum(x, cluster) / tabulate(cluster, K)
+  }
+  rounds
+}
+```
+
+`dist2` holds the squared distance from every observation (rows) to every
+centroid (columns), `max.col(-dist2)` picks the nearest centroid, and
+`rowsum()` divided by the cluster sizes gives the cluster means. The
+starting centroids are drawn from the distinct rows because the eruptions
+contain repeated values, and two identical centroids would leave a cluster
+empty.
+
+```{r lloyd-run}
+# The algorithm with K = 2 on the standardized eruptions.
+set.seed(seed)
+rounds <- lloyd(x, K = 2)
+length(rounds)
+```
+
+### Iterations
+
+The figure shows each round: the eruptions colored by the assignment of
+step 2, the crosses at the centroids that assignment used, and the dashed
+line where the two centroids are equally far away.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r iterations}
+#| output: false
+# The line of points equally far from two centroids (standardized scale),
+# a1 u + a2 v = b, as a slope and intercept in minutes.
+bisector_minutes <- function(m1, m2) {
+  a <- m2 - m1
+  b <- (sum(m2^2) - sum(m1^2)) / 2
+  slope <- -sds[[2]] * a[1] / (sds[[1]] * a[2])
+  intercept <- means[[2]] + sds[[2]] * (b + a[1] * means[[1]] / sds[[1]]) /
+    a[2]
+  tibble(slope = slope, intercept = intercept)
+}
+
+# One panel per round: assignments, the centroids used, and the bisector.
+n_rounds <- length(rounds)
+round_labels <- paste("Round", seq_len(n_rounds))
+round_points <- map(seq_len(n_rounds), function(t) {
+  mutate(faithful,
+         cluster = factor(rounds[[t]]$cluster),
+         round = round_labels[t])
+}) |>
+  list_rbind()
+round_centers <- map(seq_len(n_rounds), function(t) {
+  mutate(to_minutes(rounds[[t]]$centroids), round = round_labels[t])
+}) |>
+  list_rbind()
+round_lines <- map(seq_len(n_rounds), function(t) {
+  m <- rounds[[t]]$centroids
+  mutate(bisector_minutes(m[1, ], m[2, ]), round = round_labels[t])
+}) |>
+  list_rbind()
+
+iterations_plot <- ggplot(round_points, aes(x = eruptions, y = waiting)) +
+  geom_abline(data = round_lines,
+              aes(slope = slope, intercept = intercept),
+              linetype = "dashed") +
+  geom_point(aes(color = cluster, shape = cluster), size = 1.2) +
+  geom_point(data = round_centers, shape = 4, size = 4, stroke = 1.6) +
+  facet_wrap(~ round, nrow = 1) +
+  scale_color_manual(values = cluster_colors, name = "Cluster") +
+  scale_shape_manual(values = cluster_shapes, name = "Cluster") +
+  eruption_frame() +
+  theme(legend.position = "bottom")
+
+# WSS of each round's assignment (with its own cluster means), and the
+# number of eruptions that changed cluster from one round to the next.
+round_wss <- map_dbl(rounds, function(r) {
+  wss_of(x, r$cluster)
+})
+n_changed <- map_dbl(seq_len(n_rounds - 1), function(t) {
+  sum(rounds[[t]]$cluster != rounds[[t + 1]]$cluster)
+})
+final_cluster <- rounds[[n_rounds]]$cluster
+
+# The first round whose assignment puts every short eruption (under 3
+# minutes) in one cluster and every long one in the other.
+is_short <- raw[, "eruptions"] < 3
+separates <- map_lgl(rounds, function(r) {
+  short_clusters <- unique(r$cluster[is_short])
+  long_clusters <- unique(r$cluster[!is_short])
+  length(short_clusters) == 1 &&
+    length(long_clusters) == 1 &&
+    short_clusters != long_clusters
+})
+round_between <- which(separates)[1]
+
+# WSS against the round.
+wss_round_plot <- tibble(round = seq_len(n_rounds), wss = round_wss) |>
+  ggplot(aes(x = round, y = wss)) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  scale_x_continuous(breaks = seq_len(n_rounds), minor_breaks = NULL) +
+  scale_y_continuous(breaks = seq(0, 500, by = 100),
+                     minor_breaks = seq(50, 450, by = 100),
+                     limits = c(0, 500)) +
+  labs(x = "Round",
+       y = "Within-cluster sum of squares",
+       title = title_all)
+```
+:::
+
+::: {.panel-tabset}
+#### Rounds
+```{r iterations-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.3
+iterations_plot
+```
+
+#### Within-cluster sum of squares
+```{r wss-round-figure}
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 3.8
+wss_round_plot
+```
+:::
+
+In round 1 both centroids lie among the `r start_group` eruptions, so the
+dashed line cuts through the `r start_group` group, and every
+`r other_group` eruption joins the cluster of the centroid nearer to it,
+along with part of the `r start_group` group. The update moves that centroid
+toward the `r other_group` eruptions, and by round
+`r round_between` the line falls between the groups. The number of
+eruptions that change cluster from one round to
+the next is `r paste(n_changed, collapse = ", then ")`. The within-cluster
+sum of squares falls from
+`r fmt(round_wss[1], 1)` in round 1 to `r fmt(round_wss[n_rounds], 1)` in
+round `r n_rounds`, after which no assignment changes. The final clusters
+hold `r paste(table(final_cluster), collapse = " and ")`
+eruptions.
+
+### Objective
+
+Neither step can increase the within-cluster sum of squares. For any
+partition $C = \left(C_1, \ldots, C_K\right)$ and any points
+$m = \left(m_1, \ldots, m_K\right)$, let
+
+$$Q(C, m) = \sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - m_k\right\|^2,$$
+
+the sum of squared distances from each observation to the point of its
+cluster. WSS is $Q(C, \bar x)$, with $\bar x$ the centroids
+$\left(\bar x_{C_1}, \ldots, \bar x_{C_K}\right)$.
+
+- **Update.** For fixed clusters, adding and subtracting the centroid and
+using $\sum_{i \in C_k}\left(x_i - \bar x_{C_k}\right) = 0$ to drop the
+cross term,
+$$\sum_{i \in C_k}\left\|x_i - m_k\right\|^2 = \sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2 + \left|C_k\right|\left\|\bar x_{C_k} - m_k\right\|^2,$$
+which is smallest at $m_k = \bar x_{C_k}$. Replacing each $m_k$ by its
+cluster's mean cannot increase $Q$.
+- **Assign.** For fixed points $m_1, \ldots, m_K$, $Q$ is a sum of one term
+per observation, $\left\|x_i - m_k\right\|^2$ for the cluster $k$ that
+holds it. Moving each observation to its nearest $m_k$ makes every term as
+small as it can be, so it cannot increase $Q$.
+
+Write $C^{(t)}$ for the partition after round $t$ and $\bar x^{(t)}$ for its
+centroids. Round $t + 1$ assigns using $\bar x^{(t)}$ and then updates, so
+
+$$\text{WSS}\left(C^{(t+1)}\right) = Q\left(C^{(t+1)}, \bar x^{(t+1)}\right) \le Q\left(C^{(t+1)}, \bar x^{(t)}\right) \le Q\left(C^{(t)}, \bar x^{(t)}\right) = \text{WSS}\left(C^{(t)}\right).$$
+
+The first inequality is the update step, the second the assignment step.
+There are finitely many partitions and WSS never increases, so, apart from
+ties in step 2, the algorithm stops after finitely many rounds. The partition
+where it stops is a **local optimum**: no single step improves it. Nothing
+guarantees that it is the partition with the smallest WSS.
+
+## Local optima
+
+### Random starts
+
+The figure runs the algorithm with $K = 3$ from 100 random starts. The first
+two tabs show the final clusters of the start with the smallest WSS and of a
+start that stopped at a larger WSS; the third shows the final WSS of all 100.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r starts}
+#| output: false
+# Final clusters and WSS of the algorithm from n_starts random starts.
+n_starts <- 100
+set.seed(seed)
+start_runs <- map(seq_len(n_starts), function(s) {
+  r <- lloyd(x, K = 3)
+  r[[length(r)]]$cluster
+})
+start_wss <- map_dbl(start_runs, function(cl) {
+  wss_of(x, cl)
+})
+
+# Cluster labels in order of increasing mean duration.
+relabel <- function(cluster) {
+  by_duration <- order(tapply(x[, 1], cluster, mean))
+  match(cluster, by_duration)
+}
+
+# The best start, and the most common final WSS more than 1 above it.
+best <- which.min(start_wss)
+rounded_wss <- round(start_wss, 1)
+worse_values <- rounded_wss[start_wss > min(start_wss) + 1]
+worse_value <- as.numeric(names(which.max(table(worse_values))))
+worse <- which(rounded_wss == worse_value)[1]
+n_within <- sum(start_wss < min(start_wss) + 0.1)
+n_worse <- sum(rounded_wss == worse_value)
+
+# Starts whose final clusters split the long eruptions rather than the
+# short ones: two of the three centroids last more than 3 minutes.
+three_minutes <- (3 - means[["eruptions"]]) / sds[["eruptions"]]
+n_split_long <- sum(map_lgl(start_runs, function(cl) {
+  centroid_duration <- tapply(x[, 1], cl, mean)
+  sum(centroid_duration > three_minutes) == 2
+}))
+
+# Clusters of one start.
+start_plot_of <- function(s) {
+  cl <- relabel(start_runs[[s]])
+  eruption_base +
+    cluster_layers(cl, centroids_of(x, cl))
+}
+start_plots <- list(start_plot_of(best), start_plot_of(worse))
+
+# Histogram of the final WSS.
+starts_hist <- tibble(wss = start_wss) |>
+  ggplot(aes(x = wss)) +
+  geom_histogram(binwidth = 0.5, boundary = 0,
+                 fill = "grey60", color = "white") +
+  scale_x_continuous(breaks = seq(56, 66, by = 2),
+                     minor_breaks = seq(55, 65, by = 2),
+                     limits = c(55, 66)) +
+  scale_y_continuous(breaks = seq(0, 60, by = 10),
+                     minor_breaks = seq(5, 55, by = 10)) +
+  labs(x = "Final within-cluster sum of squares",
+       y = "Number of starts",
+       title = paste(n_starts, "random starts, K = 3"))
+```
+:::
+
+::: {.panel-tabset}
+#### Smallest WSS
+```{r start-best-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+start_plots[[1]]
+```
+
+#### Larger WSS
+```{r start-worse-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+start_plots[[2]]
+```
+
+#### All starts
+```{r starts-hist-figure}
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 3.8
+starts_hist
+```
+:::
+
+The best start, with WSS `r fmt(start_wss[best], 2)`, splits the long
+eruptions into a shorter-waiting and a longer-waiting cluster. The other,
+with WSS `r fmt(start_wss[worse], 2)`, splits the short eruptions instead.
+Each is a local optimum: from either, a round of the algorithm changes
+nothing. Of the `r n_starts` starts, `r n_split_long` end with the long
+eruptions split, at WSS from `r fmt(min(start_wss), 2)` to
+`r fmt(max(start_wss[start_wss < 60]), 2)`, and the other
+`r n_starts - n_split_long` with the short eruptions split, at WSS from
+`r fmt(min(start_wss[start_wss > 60]), 2)` to `r fmt(max(start_wss), 2)`.
+
+```{r starts-two}
+# Final WSS from 100 random starts with K = 2.
+set.seed(seed)
+two_wss <- map_dbl(seq_len(n_starts), function(s) {
+  r <- lloyd(x, K = 2)
+  wss_of(x, r[[length(r)]]$cluster)
+})
+n_two_best <- sum(two_wss < min(two_wss) + 1e-8)
+```
+
+With $K = 2$ the eruptions have no such trouble: `r n_two_best` of
+`r n_starts` random starts end at the same WSS, `r fmt(min(two_wss), 2)`,
+because the two groups are far apart.
+
+### Multiple starts
+
+The remedy is to run the algorithm from many random starts and keep the
+final partition with the smallest WSS. `kmeans()` does this with its
+argument `nstart`, the number of random starts, and returns the best; by
+default it runs a refinement of the algorithm above (see Beyond this
+course, at the end of the lecture). Each start costs one run of the
+algorithm, which is fast, so 20 or 50 starts is common. Many starts make it
+likely, not certain, that the smallest WSS found
+is the smallest possible. Because the starts are random, `set.seed()` before
+`kmeans()` makes the result reproducible.
+
+## Fitting
+
+### kmeans
+
+```{r kmeans-fit}
+# Standardized features, and K-means with K = 2 from 20 random starts.
+x <- scale(faithful)
+set.seed(seed)
+fit <- kmeans(x, centers = 2, nstart = 20)
+
+# Cluster sizes, and the centroids in minutes (the cluster means).
+fit$size
+aggregate(faithful, by = list(cluster = fit$cluster), FUN = mean)
+```
+
+`fit$cluster` holds each eruption's cluster, `fit$centers` the centroids of
+the standardized features, and `fit$tot.withinss` the WSS. The cluster
+numbers are arbitrary labels: another seed can swap them.
+
+### Centroids and sizes
+
+::: {.callout-note collapse="true"}
+### Code
+```{r fit-plot}
+#| output: false
+# Clusters numbered by increasing duration, centroids in minutes.
+fit_cluster <- relabel(fit$cluster)
+fit_centers <- to_minutes(centroids_of(x, fit_cluster))
+fit_sizes <- tabulate(fit_cluster, 2)
+
+# The same partition as the K-means algorithm above found.
+same_as_lloyd <- all(fit_cluster == relabel(final_cluster))
+
+fit_plot <- eruption_base +
+  cluster_layers(fit_cluster, centroids_of(x, fit_cluster))
+
+# Proportion of the total sum of squares within the clusters.
+within_share <- fit$tot.withinss / fit$totss
+
+# Standard deviation of duration within the short and long clusters.
+spread_short <- sd(faithful$eruptions[fit_cluster == 1])
+spread_long <- sd(faithful$eruptions[fit_cluster == 2])
+```
+:::
+
+The figure shows the two clusters, with crosses at the centroids.
+
+```{r fit-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+fit_plot
+```
+
+The figure numbers the clusters by increasing duration; `kmeans()` numbers
+them arbitrarily, and in the printout above the long cluster is cluster
+`r fit$cluster[which.max(faithful$eruptions)]`. The short cluster's centroid
+is an eruption of `r fmt(fit_centers$eruptions[1])` minutes followed by a
+wait of `r fmt(fit_centers$waiting[1], 1)` minutes, and the long cluster's
+an eruption of `r fmt(fit_centers$eruptions[2])` minutes followed by a wait
+of `r fmt(fit_centers$waiting[2], 1)` minutes. Long eruptions are followed
+by waits about
+`r round(fit_centers$waiting[2] - fit_centers$waiting[1])` minutes longer
+than short ones. The short cluster holds `r fit_sizes[1]` eruptions and the
+long cluster `r fit_sizes[2]`, so about
+`r pct(fit_sizes[2] / sum(fit_sizes), 0)` of the recorded eruptions were
+long. The clusters are the two groups seen in the first plot, and the
+same partition the K-means algorithm found from its single start
+(`r if (same_as_lloyd) "identical" else "not identical"`, eruption by
+eruption). The WSS is `r pct(within_share)` of the total sum of squares of
+the standardized features, $\sum_i\left\|x_i\right\|^2$ (the features
+have mean 0), which `kmeans()` reports as `fit$totss`.
+
+The centroids and sizes describe the eruptions in the data. K-means as
+defined here is an algorithm, not a model for how the data were generated,
+so this lecture attaches no standard error to them; the likelihood in the
+Connections section is one model under which the centroids are estimates.
+
+### Unstandardized features
+
+```{r fit-raw}
+# The same fit to the explanatory variables in minutes.
+set.seed(seed)
+fit_raw <- kmeans(faithful, centers = 2, nstart = 20)
+n_differ <- min(sum(fit_raw$cluster != fit$cluster),
+                sum(fit_raw$cluster == fit$cluster))
+```
+
+Fit to the explanatory variables in minutes, K-means with $K = 2$ puts
+`r n_differ` of the `r nrow(faithful)` eruptions in a different cluster.
+Waiting time alone already separates the two groups, so the distance in
+minutes, which is almost all waiting time, still finds them; the
+neighborhoods in the Scale section show where the two distances differ.
+
+## Number of clusters
+
+### Larger K
+
+The figure shows the best of 20 starts for $K = 3$, 4, and 5.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r k-sweep}
+#| output: false
+# Best of 20 starts for K = 1, ..., K_max.
+K_max <- 8
+set.seed(seed)
+fits <- map(seq_len(K_max), function(K) {
+  kmeans(x, centers = K, nstart = 20)
+})
+sweep_wss <- map_dbl(fits, "tot.withinss")
+
+# Clusters of the fit with K clusters.
+k_plot <- function(K) {
+  cl <- relabel(fits[[K]]$cluster)
+  eruption_base +
+    cluster_layers(cl, centroids_of(x, cl))
+}
+k_plots <- map(3:5, k_plot)
+
+# WSS against K.
+elbow_plot <- tibble(K = seq_len(K_max), wss = sweep_wss) |>
+  ggplot(aes(x = K, y = wss)) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  scale_x_continuous(breaks = seq_len(K_max), minor_breaks = NULL) +
+  scale_y_continuous(breaks = seq(0, 600, by = 100),
+                     minor_breaks = seq(50, 550, by = 100),
+                     limits = c(0, 600)) +
+  labs(x = "Number of clusters K",
+       y = "Within-cluster sum of squares",
+       title = paste(title_all, "(best of 20 starts)"))
+
+# Proportional drop in WSS from each K to the next.
+wss_drop <- 1 - sweep_wss[-1] / sweep_wss[-K_max]
+```
+:::
+
+::: {.panel-tabset}
+#### K = 3
+```{r k3-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+k_plots[[1]]
+```
+
+#### K = 4
+```{r k4-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+k_plots[[2]]
+```
+
+#### K = 5
+```{r k5-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+k_plots[[3]]
+```
+
+#### Within-cluster sum of squares
+```{r elbow-figure}
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 3.8
+elbow_plot
+```
+:::
+
+K-means returns $K$ clusters for whatever $K$ it is given. With $K = 3$ it
+splits the long group, with $K = 4$ both groups, and with $K = 5$ the pieces
+get smaller still; each split is a cut through a continuous cloud, not a gap
+in the data.
+
+### Elbow
+
+The within-cluster sum of squares falls for every added cluster: from
+`r fmt(sweep_wss[1], 1)` with $K = 1$ to `r fmt(sweep_wss[2], 1)` with
+$K = 2$, a drop of `r pct(wss_drop[1], 0)`, and then by
+`r pct(min(wss_drop[-1]), 0)` to `r pct(max(wss_drop[-1]), 0)` for each
+further cluster. It must: the best partition into $K + 1$ clusters is at
+least as good as splitting one cluster of the best partition into $K$, and
+with $K = n$ every observation is its own centroid and WSS is 0. Minimizing
+WSS over $K$ would always choose the largest $K$, so the objective cannot
+choose $K$. An **elbow**, the $K$ after which the curve flattens, is a
+judgment read from the plot, like the elbow of a scree plot; here it is at
+$K = 2$. Choosing $K$ and checking whether the clusters are real are the
+subject of the third lecture.
+
+## Connections
+
+### Nearest-centroid rule
+
+The figure shades every point of the plot by its nearest centroid, for the
+fits with $K = 2$ and $K = 3$.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r voronoi}
+#| output: false
+# Grid of points in minutes, and their standardized features.
+grid <- expand_grid(eruptions = seq(x_limits[1], x_limits[2],
+                                    length.out = 200),
+                    waiting = seq(y_limits[1], y_limits[2],
+                                  length.out = 200))
+grid_std <- scale(as.matrix(grid), center = means, scale = sds)
+
+# The nearest centroid to each grid point, shaded, with the eruptions and
+# centroids on top.
+voronoi_plot <- function(K) {
+  cl <- relabel(fits[[K]]$cluster)
+  centroids <- centroids_of(x, cl)
+  dist2 <- sapply(1:K, function(k) {
+    colSums((t(grid_std) - centroids[k, ])^2)
+  })
+  cells <- mutate(grid, cluster = factor(max.col(-dist2)))
+  eruption_base +
+    geom_raster(data = cells, aes(fill = cluster), alpha = 0.25) +
+    scale_fill_manual(values = cluster_colors, guide = "none") +
+    cluster_layers(cl, centroids)
+}
+voronoi_plots <- map(2:3, voronoi_plot)
+```
+:::
+
+::: {.panel-tabset}
+#### K = 2
+```{r voronoi-2-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+voronoi_plots[[1]]
+```
+
+#### K = 3
+```{r voronoi-3-figure}
+#| echo: false
+#| fig-width: 4.6
+#| fig-height: 4.5
+voronoi_plots[[2]]
+```
+:::
+
+The shaded regions are separated by straight lines, and each line crosses
+the segment between two centroids at its midpoint, at a right angle. At the
+end of the algorithm, every observation lies in the region of its own
+centroid, since step 2 changes nothing.
+
+The algebra shows why. A point $x$ is equally far from centroids $m_k$ and
+$m_l$ when
+
+$$\left\|x - m_k\right\|^2 = \left\|x - m_l\right\|^2 \iff -2x^\top m_k + \left\|m_k\right\|^2 = -2x^\top m_l + \left\|m_l\right\|^2 \iff \left(m_l - m_k\right)^\top\left(x - \frac{m_k + m_l}{2}\right) = 0,$$
+
+after cancelling $\|x\|^2$ from both sides. The last equation is linear in
+$x$: it is the line (for $p = 2$; a hyperplane for larger $p$) through the
+midpoint $(m_k + m_l)/2$ with normal vector $m_l - m_k$, the
+**perpendicular bisector** of the segment from $m_k$ to $m_l$. The region
+nearer to $m_k$ than to every other centroid is an intersection of
+half-planes, a convex region (a polygon, possibly unbounded) called a
+**Voronoi cell**. K-means therefore
+divides the feature space into $K$ convex cells, one per cluster, and a new
+eruption would be assigned to the cluster of the cell it falls in.
+
+### Discriminant analysis
+
+Linear discriminant analysis, with $K$ classes, models the features of
+class $k$ as normal with mean $\mu_k$ and a covariance shared by every
+class. Take that covariance to be **spherical**, $\sigma^2\mathbf{I}$ with
+$\mathbf{I}$ the $p \times p$ identity matrix: every feature has variance
+$\sigma^2$ in every class, and the features are uncorrelated within a class.
+Now suppose the classes are unknown, so that the class of each observation,
+the cluster it belongs to, is a parameter to estimate along with the means:
+
+$$X_i \stackrel{ind}{\sim} N_p\left(\mu_k, \sigma^2\mathbf{I}\right) \quad \text{for } i \in C_k,$$
+
+where $X_i$ is the random vector of features of observation $i$ (observed
+value $x_i$), $\mu_k$ the mean of cluster $k$, and $\sigma^2$ the common
+variance. The log-likelihood is
+
+$$\ell\left(C_1, \ldots, C_K, \mu_1, \ldots, \mu_K, \sigma^2\right) = -\frac{np}{2}\log\left(2\pi\sigma^2\right) - \frac{1}{2\sigma^2}\sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - \mu_k\right\|^2.$$
+
+For any $\sigma^2$, maximizing over the clusters and the means minimizes the
+double sum, the $Q$ of the proof above, whose minimum over the means is WSS
+at $\hat\mu_k = \bar x_{C_k}$. **K-means is maximum likelihood for normal
+clusters with a common spherical covariance, with each observation assigned
+to exactly one cluster** (a hard assignment).
+
+With known classes, LDA with $\Sigma = \sigma^2\mathbf{I}$ and equal prior
+probabilities assigns a point to the class with the nearest mean, by the
+same algebra as above, so its boundaries are the same perpendicular
+bisectors. With unequal priors, LDA moves the boundary between classes $k$
+and $l$ toward the less common class, by
+$\sigma^2\log\left(\pi_k/\pi_l\right)/\left\|\mu_l - \mu_k\right\|$ along
+the segment. K-means has no prior probabilities: its boundaries depend on the
+centroids only.
+
+### Limitations
+
+The likelihood names what K-means assumes, and so what it cannot find.
+
+- **Unequal spread or size.** The boundary is the bisector whatever the
+spread or the size of the two clusters, so a widely spread cluster can lose
+its edge to a compact neighbor. The long eruptions are the larger group and
+slightly more spread out in duration (standard deviation
+`r fmt(spread_long)` against `r fmt(spread_short)` minutes); the $K = 2$
+boundary sits halfway between the centroids regardless, and with groups this
+far apart it does no harm here.
+- **Non-spherical shapes.** Cells are convex, so an elongated, curved, or
+ring-shaped group is cut into pieces rather than found whole. The eruptions
+have no such group; the splits with $K = 3$ to 5 show only that K-means
+cannot tell a cut through a single cloud from a gap.
+- **Outliers.** A centroid is a mean, so one distant observation pulls it.
+
+```{r outlier}
+# One waiting time recorded with a misplaced decimal: 960 for 96.
+faithful_error <- faithful
+error_row <- which.max(faithful$waiting)
+faithful_error$waiting[error_row] <- 10 * faithful$waiting[error_row]
+
+set.seed(seed)
+fit_error <- kmeans(scale(faithful_error), centers = 2, nstart = 20)
+aggregate(faithful_error, by = list(cluster = fit_error$cluster), FUN = mean)
+```
+
+```{r outlier-facts}
+#| include: false
+# Eruptions whose cluster differs from the fit without the error.
+error_differ <- min(sum(fit_error$cluster != fit$cluster),
+                    sum(fit_error$cluster == fit$cluster))
+
+# Mean waiting time of the cluster holding the error, with and without it.
+error_cluster <- fit_error$cluster == fit_error$cluster[error_row]
+wait_with <- mean(faithful_error$waiting[error_cluster])
+wait_without <- mean(faithful$waiting[error_cluster])
+
+# Standard deviation of waiting time with the error.
+sd_error <- sd(faithful_error$waiting)
+```
+
+If the longest wait, `r faithful$waiting[error_row]` minutes, had been
+recorded as `r faithful_error$waiting[error_row]`, K-means with $K = 2$
+would still find the two kinds of eruption (`r error_differ` eruptions
+change cluster), but the centroid of the long cluster would wait
+`r fmt(wait_with, 1)` minutes instead of `r fmt(wait_without, 1)`, longer
+than `r pct(mean(faithful$waiting[error_cluster] < wait_with), 0)` of the
+eruptions in it. The error also raises the standard deviation of waiting
+time from `r fmt(sds[["waiting"]], 1)` to `r fmt(sd_error, 1)` minutes, so
+after standardization waiting time counts for much less in every distance.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+- **K-means++.** Instead of choosing all starting centroids uniformly at
+random, K-means++ chooses each new one with probability proportional to its
+squared distance from the centroids already chosen, which spreads the starts
+out and comes with a guarantee on the expected WSS.
+- **`kmeans()`'s default algorithm.** `kmeans()` uses the Hartigan-Wong
+algorithm unless told `algorithm = "Lloyd"`. It also moves single
+observations between clusters when that lowers WSS, so it can escape some
+local optima at which the algorithm of this lecture stops.
+- **K-medoids.** Requiring each cluster's center to be one of its
+observations (a medoid) and using any dissimilarity, such as absolute
+differences, gives K-medoids (`cluster::pam()`), which is less pulled by
+outliers.
+- **Gaussian mixtures and the EM algorithm.** Replacing hard assignments by
+probabilities of belonging to each cluster, and letting each cluster have its
+own covariance matrix and proportion $\pi_k$, gives a Gaussian mixture model,
+fit by the EM algorithm. It can find elongated and unequal clusters, and
+K-means is its limit as a common spherical variance shrinks to 0.
+:::
+
+## Conclusion
+
+Clustering looks for groups among observations without a response, so there
+is no test error to minimize. K-means measures dissimilarity by Euclidean
+distance, which adds up squared differences in every feature, so the
+features are standardized unless their spreads are comparable.
+
+The K-means problem partitions the observations into $K$ clusters to
+minimize the total within-cluster variation $\sum_kW(C_k)$, the sum of
+squared distances within each cluster divided by its size, which equals
+twice the within-cluster sum of squares to the centroids. There are too many
+partitions to try them all. The K-means algorithm alternates two steps,
+assigning each observation to its nearest centroid and replacing each
+centroid by its cluster's mean; each step minimizes the objective with the
+other held fixed, so the objective never increases, and the algorithm stops
+at a local optimum that depends on the random start. Running many starts and
+keeping the best (`kmeans(nstart = )`) is the remedy. The centroids are
+cluster means, read in the units of the data.
+
+The objective falls with every added cluster, so it cannot choose $K$.
+K-means divides the feature space into convex cells bounded by perpendicular
+bisectors of the centroids; it is maximum likelihood for normal clusters
+with a common spherical covariance and hard assignments, LDA's rule without
+the labels or the prior probabilities, so it favors round clusters of
+similar spread and is pulled by outliers.
+
+The next lecture, hierarchical clustering, builds a whole sequence of
+clusterings at once, a tree called a dendrogram, from a dissimilarity
+between observations and between clusters, so that $K$ need not be chosen
+in advance.

@@ -11,8 +11,10 @@ RoxygenNote: 8.1.0
 Imports:
     caret,
     class,
+    cluster,
     e1071,
     glmnet,
+    ggrepel,
     hexbin,
     ISLR2,
     janeaustenr,

@@ -1,0 +1,750 @@
+---
+title: "K-Means Clustering"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    auto-stretch: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset { margin-top: -40px; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.sq-tabs img { max-height: 580px; }
+        .reveal .panel-tabset .tab-content.round-tabs img { max-height: 560px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal .columns pre { margin: 0; }
+        .reveal .columns pre code { max-height: none; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-small pre { font-size: 0.42em; }
+        .reveal .code-med pre { font-size: 0.5em; }
+        .reveal .code-small pre code, .reveal .code-med pre code { max-height: none !important; }
+        .reveal .code-wrap pre, .reveal .code-wrap pre code { white-space: pre-wrap; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 12-unsupervised/10-k-means-clustering.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Old Faithful eruptions
+  - Unsupervised learning
+- Dissimilarity
+  - Euclidean distance
+  - Scale
+  - Standardized features
+- K-means problem
+  - Candidate partitions
+  - Within-cluster variation
+  - Within-cluster sum of squares
+- K-means algorithm
+  - Steps
+  - Implementation
+  - Iterations
+  - Objective
+:::
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Local optima
+  - Random starts
+  - Multiple starts
+- Fitting
+  - kmeans
+  - Centroids and sizes
+- Number of clusters
+  - Larger K
+  - Elbow
+- Connections
+  - Nearest-centroid rule
+  - Discriminant analysis
+:::
+:::
+
+::: notes
+Distilled from the chapter's six learning objectives: why clustering has no response and so no test error, the Euclidean distance and why the features are standardized; the within-cluster variation, the K-means problem, the identity between its pairwise form and twice the sum of squared distances to the centroid, and why the problem cannot be solved by trying every partition; the K-means algorithm, the proof that neither of its steps can increase the within-cluster sum of squares, and the local optimum that depends on the random start; fitting K-means with kmeans() from several random starts and reading the centroids and sizes in the units of the data; why the within-cluster sum of squares cannot choose K; and the perpendicular bisector between two centroids, K-means as linear discriminant analysis with a common spherical covariance and unknown classes, and the cluster shapes K-means cannot find. The agenda is in the order of the deck, which follows the chapter, and names every part and the main subsections the deck spends slides on; it leaves out the core slides Data, Two groups, Starting point and Perpendicular bisector (which the agenda folds into Nearest-centroid rule) and Limitations (folded into Discriminant analysis). The four optional slides (Within-cluster variation: derivation, Number of partitions, Unstandardized features, Outliers) sit in subsections that keep a core slide, and none has an agenda line of its own, so no agenda line is skipped when one is dropped. The collapsed Code callouts and the Beyond this course callout (K-means++, the Hartigan-Wong algorithm, K-medoids, Gaussian mixtures) are not in the deck; the chapter's open chunks that are not slides are listed in the outline.
+
+This is the first of three lectures on clustering, and it is examined on the final. Every method so far in the course had a response Y and used the features to predict it. Clustering has no response: it looks for groups among the observations using the features alone. This lecture covers K-means clustering; the next covers hierarchical clustering, and the third the practical questions of choosing the number of clusters and checking a clustering. The reading is ISLR2 Section 12.4.1.
+
+Timing: one 50-minute period on Mon 2026-11-30. The core slides, the agenda and 30 content slides, come to 41.5 minutes. The four optional slides add 5.0 minutes, 46.5 in all, so even with every optional slide the period has 3.5 minutes left. They are in the drop order, the first to drop first: Unstandardized features (1 minute), Number of partitions (1), Outliers (1.5) and Within-cluster variation: derivation (1.5). Teach the core in the order of the deck and add the optional slides only if time is left; each affected core slide's notes say what to say if the optional slide is dropped. The next lecture, hierarchical clustering, builds a whole sequence of clusterings at once, a tree called a dendrogram, so that K need not be chosen in advance.
+:::
+
+# Old Faithful eruptions
+
+::: notes
+Question: Old Faithful, a geyser in Yellowstone National Park, erupts every hour or two. Do its eruptions come in distinct kinds, and can an algorithm find them from two measurements alone, without being told what the kinds are? The data are datasets::faithful, 272 eruptions of Old Faithful. The observations are eruptions, and the two explanatory variables, both in minutes, are eruptions, the duration of the eruption, and waiting, the waiting time from this eruption to the next one. The chapter's open chunk shows head(faithful, 3), the first rows 3.600 and 79, 1.800 and 54, 3.333 and 74, and dim(faithful), 272 by 2.
+:::
+
+## Data
+
+::: {style="font-size: 0.7em"}
+- Observations: eruptions of Old Faithful
+- Response: none
+- Explanatory variables ($p = 2$):
+  - `eruptions`: duration (minutes)
+  - `waiting`: waiting time from this eruption to the next one (minutes)
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- Eruptions: 272
+:::
+
+::: notes
+datasets::faithful records 272 eruptions of Old Faithful. There is no response variable: that is the new idea of this unit. The two explanatory variables, in minutes, are the duration of the eruption and the waiting time from this eruption to the next one. Do eruptions come in distinct kinds, and can an algorithm find them from these two columns alone, without being told what the kinds are?
+:::
+
+## Two groups
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/faithful-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+A person sees two groups: short eruptions of about two minutes followed by waits of about 55 minutes, and long eruptions of about four and a half minutes followed by waits of about 80 minutes. Only 12 of the 272 eruptions last between 2.5 and 3.5 minutes. The group of long eruptions holds more eruptions. The question for this lecture is whether an algorithm, given only the two columns, finds the same two groups. The axes are drawn so that one standard deviation of each explanatory variable has the same length, so that distances between the standardized features, defined below, look right on the page.
+:::
+
+## Unsupervised learning
+
+::: {.incremental style="font-size: 0.7em"}
+- Supervised: a response $y_i$ for each observation; fits judged by test error, estimated by cross-validation
+- Unsupervised (clustering): only the $n \times p$ matrix of features; each observation assigned to one of $K$ clusters
+- No response: no test error, no training and test split
+:::
+
+::: notes
+Every earlier method was supervised: each training observation had a response y_i, a fit was judged by how well it predicted the response of test observations, and cross-validation estimated that test error. Clustering is unsupervised: there is only the n by p matrix of features, with n = 272 eruptions and p = 2 here. A clustering assigns each observation to one of K groups, the clusters. Here K is the number of clusters; it was the number of classes in the discriminant analysis lectures and the number of neighbors in KNN. Without a response there is no test error, so there is no training and test split in this unit, and cross-validation of a prediction does not apply. Whether a clustering is any good is a different question, taken up in the third lecture. The principal components lecture was unsupervised in the same sense: its components were computed without the response.
+:::
+
+# Dissimilarity
+
+::: notes
+The data are the eruptions of the first figure. A clustering puts similar observations together, so it needs closeness as a number, a dissimilarity between two observations. This part defines the one K-means uses, the Euclidean distance, shows why the features are standardized, and defines the standardized features.
+:::
+
+## Euclidean distance
+
+::: {style="font-size: 0.8em"}
+$$d(x_i, x_{i'}) = \left\|x_i - x_{i'}\right\| = \left[\sum_{j=1}^p\left(x_{ij} - x_{i'j}\right)^2\right]^{1/2},$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $d(x_i, x_{i'})$ — dissimilarity between observations $i$ and $i'$
+- $x_i = \left(x_{i1}, \ldots, x_{ip}\right)^\top$ — features of observation $i = 1, \ldots, n$, a column without a leading 1
+- $x_{ij}$ — feature $j = 1, \ldots, p$ of observation $i$, with $p$ the number of features
+- K-means uses the square of this distance
+:::
+
+::: notes
+In the scatter plot, eruptions of the same kind lie close together on the page. A clustering puts similar observations together, so it needs that closeness as a number, a dissimilarity d(x_i, x_i') between two observations. K-means uses the square of the Euclidean distance; the display is the Euclidean distance itself. This is the distance KNN used to find neighbors. Each feature contributes its squared difference, so a feature whose values are spread over a wide range contributes more to the distance than one whose values are close together. The next slide shows what that does to the eruptions.
+:::
+
+## Scale
+
+::: {.panel-tabset .sq-tabs}
+
+### Minutes
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/neighbors-raw-figure-1.png)
+
+### Standardized
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/neighbors-std-figure-1.png)
+
+:::
+
+::: notes
+Both explanatory variables are in minutes, but they spread very differently: the standard deviation of duration is 1.14 minutes and that of waiting time 13.59 minutes. The figure marks one eruption and the 20 eruptions nearest to it, first by the Euclidean distance in minutes and then by the Euclidean distance between standardized features. The marked eruption is the long eruption (longer than 3 minutes) whose 20 nearest eruptions in minutes include the most short ones, chosen to show the largest difference between the two distances. It lasted 3.8 minutes and was followed by a wait of 64 minutes. In minutes, its 20 nearest eruptions form a horizontal band of nearly equal waiting time, and 16 of them are short eruptions from the other group. Waiting time supplies 99.3% of the mean squared distance between two eruptions, so the distance in minutes nearly ignores duration. Standardized, the neighbors form a round patch, and none of them are short eruptions.
+:::
+
+## Standardized features
+
+::: {style="font-size: 0.8em"}
+$$x_{ij} = \frac{v_{ij} - \bar v_j}{s_j},$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $v_{ij}$ — explanatory variable $j$ of eruption $i$ in minutes: duration ($j = 1$) or waiting time ($j = 2$)
+- $\bar v_j$, $s_j$ — its mean and standard deviation over the $n$ eruptions
+:::
+
+::: notes
+The features are the standardized explanatory variables; the standard deviation has divisor n - 1, as scale() and sd() compute. A difference of one in a feature is then a difference of one standard deviation in either explanatory variable. Ridge regression, the lasso, principal components, and support vector classifiers standardized their features for the same reason: each measures a size (a penalty, a variance, a margin, a distance) that adds up contributions from every feature. Whether to standardize is a judgment about what "similar" should mean: here the two kinds of eruption differ in both duration and waiting time, and the standardized distance lets both count. The figures stay in minutes, with one standard deviation of each explanatory variable drawn the same length, so a distance on the page is a distance between standardized features.
+:::
+
+# K-means problem
+
+::: notes
+The data are the standardized eruptions. This part turns "put similar eruptions together" into an objective: the within-cluster variation, the K-means problem, and its second form, the sum of squared distances to the centroids.
+:::
+
+## Candidate partitions
+
+::: {.panel-tabset .sq-tabs}
+
+### Data
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/partition-data-figure-1.png)
+
+### Row order
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/partition-order-figure-1.png)
+
+### Duration
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/partition-gap-figure-1.png)
+
+:::
+
+::: notes
+The figure shows the eruptions and two ways of dividing them into two clusters: by row order (the first half of the rows of the data against the second half) and by duration (shorter or longer than 3 minutes). A line joins each eruption to its cluster's centroid, the mean of the cluster's features, marked by a cross. Split by row order, both centroids sit near the middle of the plot, between the two groups (the two crosses nearly coincide), and the lines to them are long. Split by duration, each centroid sits in the middle of one group and the lines are short. The sum of the squared lengths of the lines, on the standardized scale, is 541.8 for row order and 79.3 for duration. K-means chooses the partition that makes this sum smallest.
+:::
+
+## Within-cluster variation
+
+::: {style="font-size: 0.7em"}
+$C_1, \ldots, C_K$ partition $\{1, \ldots, n\}$: every observation in exactly one cluster
+:::
+
+::: {style="font-size: 0.8em"}
+$$W(C_k) = \frac{1}{|C_k|}\sum_{i, i' \in C_k}\sum_{j=1}^p\left(x_{ij} - x_{i'j}\right)^2,$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $|C_k|$ — number of observations in cluster $k$
+- the sum runs over all ordered pairs $(i, i')$ in $C_k$: squared Euclidean distances, divided by the cluster size
+:::
+
+::: notes
+The clusters C_1, ..., C_K are sets of observation indices that partition {1, ..., n}: every observation belongs to exactly one cluster, the clusters together hold every index, and two different clusters share none. The within-cluster variation of cluster C_k is the display: the sum of the squared Euclidean distances between all ordered pairs of its observations, divided by the cluster size. It says what is minimized: clusters whose members are close to one another.
+:::
+
+## K-means problem
+
+::: {style="font-size: 0.8em"}
+$$\underset{C_1, \ldots, C_K}{\text{minimize}}\;\sum_{k=1}^K W(C_k).$$
+:::
+
+::: notes
+The K-means problem is to find the partition that minimizes the total within-cluster variation, the display. The pairwise form says what is minimized; the next slide gives it a second form that is easier to compute and picture.
+:::
+
+## Within-cluster sum of squares
+
+::: {style="font-size: 0.8em"}
+$$W(C_k) = 2\sum_{i \in C_k}\sum_{j=1}^p\left(x_{ij} - \bar x_{kj}\right)^2 = 2\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2.$$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+$$\text{WSS} = \frac{1}{2}\sum_{k=1}^K W(C_k) = \sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2,$$
+:::
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\bar x_{C_k} = \left(\bar x_{k1}, \ldots, \bar x_{kp}\right)^\top$ — centroid of cluster $k$: $\bar x_{kj}$ is the mean of feature $j$ over cluster $k$
+- WSS — `kmeans()`'s `tot.withinss`; minimizing it is the K-means problem
+:::
+
+::: notes
+The pairwise form has a second form. Let the centroid of cluster C_k be the vector of feature means over the cluster. For one feature j, write a_i = x_ij - xbar_kj, so that x_ij - x_i'j = a_i - a_i' and the a_i over the cluster sum to 0. Then the sum over ordered pairs of (a_i - a_i')^2 expands to 2 |C_k| times the sum of a_i^2 minus 2 times the square of the sum of the a_i, and the last term is 0. Dividing by |C_k| and summing over the features gives the first display: the within-cluster variation is twice the sum of the squared distances from the cluster's members to its centroid, the squared lengths of the lines in the Candidate partitions figure. Half the total is the within-cluster sum of squares, the second display, the quantity kmeans() reports as tot.withinss; minimizing WSS is the K-means problem. The values 541.8 and 79.3 of the Candidate partitions figure are WSS. If Within-cluster variation: derivation is dropped, say the algebra in the previous paragraph. If Number of partitions is dropped, say: a problem over a finite set of partitions could be solved by computing WSS for each one; there are K^n labelings, each partition arises from K! of them, so the number of partitions is a little less than K^n / K!; twenty observations have 580,606,446 partitions into three clusters and the 272 eruptions about 3.8 times 10^81 into two; trying every partition is out of the question, so K-means is solved by an algorithm that improves one partition step by step.
+:::
+
+## Within-cluster variation: derivation
+
+::: {style="font-size: 0.7em"}
+$a_i = x_{ij} - \bar x_{kj}$, so $x_{ij} - x_{i'j} = a_i - a_{i'}$ and $\sum_{i \in C_k}a_i = 0$:
+:::
+
+::: {style="font-size: 0.7em"}
+$$
+\begin{aligned}
+\sum_{i, i' \in C_k}\left(a_i - a_{i'}\right)^2
+&= \sum_{i, i' \in C_k}\left(a_i^2 + a_{i'}^2 - 2a_ia_{i'}\right) \\
+&= 2\left|C_k\right|\sum_{i \in C_k}a_i^2 - 2\left(\sum_{i \in C_k}a_i\right)^2 \\
+&= 2\left|C_k\right|\sum_{i \in C_k}a_i^2.
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Divide by $|C_k|$ and sum over the features $j$: $W(C_k) = 2\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2$
+:::
+
+::: notes
+The derivation of the identity of the previous slide. Let the centroid of cluster C_k be the vector of feature means over the cluster. For one feature j, write a_i = x_ij - xbar_kj, so that x_ij - x_i'j = a_i - a_i' and the a_i over the cluster sum to 0. Then the sum over ordered pairs of (a_i - a_i')^2 expands to the sum of a_i^2 + a_i'^2 - 2 a_i a_i', which is 2 |C_k| times the sum of the a_i^2 minus 2 times the square of the sum of the a_i, and the last term is 0 (the chapter writes the display on one line; the slide sets it in three rows with an aligned environment). Dividing by |C_k| and summing over the features gives the first display of the previous slide. If this slide is dropped, say these sentences on Within-cluster sum of squares.
+:::
+
+## Number of partitions
+
+::: {.code-med}
+```r
+# Number of partitions of n observations into K nonempty clusters.
+n_partitions <- function(n, K) {
+  j <- 0:K
+  sum((-1)^j * choose(K, j) * (K - j)^n) / factorial(K)
+}
+
+n_partitions(20, 3)
+n_partitions(nrow(faithful), 2)
+```
+
+```
+[1] 580606446
+[1] 3.794275e+81
+```
+:::
+
+::: notes
+A problem over a finite set of partitions could be solved by computing WSS for each one. There are K^n ways to give each of n observations one of K labels, and each partition into K nonempty clusters arises from K! of them (the labels can be permuted), so the number of partitions is a little less than K^n / K!; the function above counts them exactly, subtracting the labelings that leave a cluster empty. Twenty observations have 580,606,446 partitions into three clusters. The 272 eruptions have about 3.8 times 10^81 partitions into two. Trying every partition is out of the question, so K-means is solved by an algorithm that improves one partition step by step. The two printouts are the two calls. If this slide is dropped, say these sentences on Within-cluster sum of squares.
+:::
+
+# K-means algorithm
+
+::: notes
+The data are the standardized eruptions, with K = 2. This part describes the algorithm that improves a partition step by step, implements it in R, watches it run on the eruptions, and proves that it never increases WSS.
+:::
+
+## Starting point
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/start-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+The figure shows the eruptions with two of them, chosen at random, marked by crosses. The two starting eruptions lasted 2.32 and 1.78 minutes and were followed by waits of 50 and 46 minutes: both are short eruptions. They serve as the first two centroids.
+:::
+
+## Steps
+
+::: {.incremental style="font-size: 0.7em"}
+1. **Start.** $K$ distinct observations chosen at random as the starting centroids $m_1, \ldots, m_K$
+2. **Assign.** Each observation to the cluster with the nearest centroid: $i \in C_k$ when $\left\|x_i - m_k\right\|$ is the smallest of $\left\|x_i - m_1\right\|, \ldots, \left\|x_i - m_K\right\|$
+3. **Update.** Each centroid replaced by the mean of its cluster: $m_k = \bar x_{C_k}$
+4. Repeat 2 and 3 until the assignments stop changing
+:::
+
+::: notes
+The K-means algorithm, Lloyd's algorithm, is the four steps. Here m_k is the current centroid of cluster k, a point in the feature space; after an update it equals xbar_{C_k}. ISLR2's version starts instead by assigning every observation to a random cluster and updating; the steps that follow are the same.
+:::
+
+## Implementation
+
+::: {.code-small}
+```r
+# K-means algorithm: K clusters of the rows of the feature matrix x.
+lloyd <- function(x, K) {
+  x_unique <- unique(x)
+  centroids <- x_unique[sample(nrow(x_unique), K), , drop = FALSE]
+  cluster <- rep(0, nrow(x))
+  rounds <- list()
+  repeat {
+    dist2 <- sapply(1:K, function(k) colSums((t(x) - centroids[k, ])^2))
+    new_cluster <- max.col(-dist2, ties.method = "first")
+    if (all(new_cluster == cluster)) {
+      break
+    }
+    cluster <- new_cluster
+    rounds <- c(rounds, list(list(centroids = centroids, cluster = cluster)))
+    centroids <- rowsum(x, cluster) / tabulate(cluster, K)
+  }
+  rounds
+}
+
+# The algorithm with K = 2 on the standardized eruptions.
+set.seed(seed)
+rounds <- lloyd(x, K = 2)
+length(rounds)
+```
+
+```
+[1] 4
+```
+:::
+
+::: notes
+The algorithm is a few lines of R. It returns, for each round, the centroids used and the assignment they produced. dist2 holds the squared distance from every observation (rows) to every centroid (columns), max.col(-dist2) picks the nearest centroid, and rowsum() divided by the cluster sizes gives the cluster means. The starting centroids are drawn from the distinct rows because the eruptions contain repeated values, and two identical centroids would leave a cluster empty. The run with K = 2 from the seed 20261129 takes 4 rounds. In the code, x is the matrix of standardized features, scale(faithful), which the kmeans slide creates (the chapter builds it in an earlier chunk), and seed is 20261129, the date the chapter was created, set once in the chapter's setup chunk. The slide shows the chapter's two chunks, lloyd and lloyd-run, together, 22 lines with comments, over the chapter's ten-line guideline for an open chunk.
+:::
+
+## Iterations
+
+::: {.panel-tabset .round-tabs}
+
+### Rounds
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/iterations-figure-1.png)
+
+### Within-cluster sum of squares
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/wss-round-figure-1.png)
+
+:::
+
+::: notes
+The figure shows each round: the eruptions colored by the assignment of step 2, the crosses at the centroids that assignment used, and the dashed line where the two centroids are equally far away. In round 1 both centroids lie among the short eruptions, so the dashed line cuts through the short group, and every long eruption joins the cluster of the centroid nearer to it, along with part of the short group. The update moves that centroid toward the long eruptions, and by round 3 the line falls between the groups. The number of eruptions that change cluster from one round to the next is 67, then 5, then 1. The within-cluster sum of squares falls from 408.7 in round 1 to 79.3 in round 4, after which no assignment changes. The final clusters hold 174 and 98 eruptions.
+:::
+
+## Objective
+
+::: {style="font-size: 0.8em"}
+$$Q(C, m) = \sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - m_k\right\|^2,$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $C = \left(C_1, \ldots, C_K\right)$ — any partition; $m = \left(m_1, \ldots, m_K\right)$ — any points
+- WSS $= Q(C, \bar x)$ — with $\bar x$ the centroids $\left(\bar x_{C_1}, \ldots, \bar x_{C_K}\right)$
+:::
+
+::: notes
+Neither step can increase the within-cluster sum of squares. For any partition C and any points m, let Q(C, m) be the sum of squared distances from each observation to the point of its cluster. WSS is Q evaluated at the centroids. The next three slides show that the update step cannot increase Q, that the assign step cannot, and that WSS therefore never increases.
+:::
+
+## Objective: update
+
+::: {style="font-size: 0.7em"}
+Fixed clusters; $\sum_{i \in C_k}\left(x_i - \bar x_{C_k}\right) = 0$ drops the cross term:
+:::
+
+::: {style="font-size: 0.7em"}
+$$\sum_{i \in C_k}\left\|x_i - m_k\right\|^2 = \sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2 + \left|C_k\right|\left\|\bar x_{C_k} - m_k\right\|^2,$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Smallest at $m_k = \bar x_{C_k}$: replacing each $m_k$ by its cluster's mean cannot increase $Q$
+:::
+
+::: notes
+Update. For fixed clusters, adding and subtracting the centroid inside the squared norm and using the fact that the deviations from the centroid sum to 0 to drop the cross term gives the display, which is smallest at m_k = xbar_{C_k}. Replacing each m_k by its cluster's mean cannot increase Q.
+:::
+
+## Objective: assign
+
+::: {.incremental style="font-size: 0.7em"}
+- Fixed points $m_1, \ldots, m_K$: $Q$ is a sum of one term per observation, $\left\|x_i - m_k\right\|^2$ for the cluster $k$ that holds it
+- Moving each observation to its nearest $m_k$ makes every term as small as it can be: $Q$ cannot increase
+:::
+
+::: notes
+Assign. For fixed points m_1, ..., m_K, Q is a sum of one term per observation, the squared distance to the point of the cluster that holds it. Moving each observation to its nearest m_k makes every term as small as it can be, so it cannot increase Q.
+:::
+
+## Objective: WSS never increases
+
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+\text{WSS}\left[C^{(t+1)}\right] &= Q\left[C^{(t+1)}, \bar x^{(t+1)}\right] \\
+&\le Q\left[C^{(t+1)}, \bar x^{(t)}\right] \le Q\left[C^{(t)}, \bar x^{(t)}\right] = \text{WSS}\left[C^{(t)}\right].
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $C^{(t)}$, $\bar x^{(t)}$ — partition after round $t$ and its centroids
+- First inequality: update step; second: assign step
+- WSS never increases and there are finitely many partitions: the algorithm stops at a local optimum
+:::
+
+::: notes
+Write C^(t) for the partition after round t and xbar^(t) for its centroids. Round t + 1 assigns using xbar^(t) and then updates, so the chain of the display (the chapter writes it on one line with round brackets around each argument list; the slide sets it in two rows with an aligned environment and square brackets, so that the round brackets of the superscripts are not nested in round brackets). The first inequality is the update step, the second the assign step. There are finitely many partitions and WSS never increases, so, apart from ties in step 2, the algorithm stops after finitely many rounds. The partition where it stops is a local optimum: no single step improves it. Nothing guarantees that it is the partition with the smallest WSS.
+:::
+
+# Local optima
+
+::: notes
+The data are the standardized eruptions. The algorithm stops at a local optimum that depends on the random start; this part shows it with K = 3, and gives the remedy.
+:::
+
+## Random starts
+
+::: {.panel-tabset .sq-tabs}
+
+### Smallest WSS
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/start-best-figure-1.png)
+
+### Larger WSS
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/start-worse-figure-1.png)
+
+### All starts
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/starts-hist-figure-1.png)
+
+:::
+
+::: notes
+The figure runs the algorithm with K = 3 from 100 random starts. The first two tabs show the final clusters of the start with the smallest WSS and of a start that stopped at a larger WSS; the third shows the final WSS of all 100. The best start, with WSS 56.11, splits the long eruptions into a shorter-waiting and a longer-waiting cluster. The other, with WSS 64.07, splits the short eruptions instead. Each is a local optimum: from either, a round of the algorithm changes nothing. Of the 100 starts, 66 end with the long eruptions split, at WSS from 56.11 to 56.62, and the other 34 with the short eruptions split, at WSS from 63.83 to 64.36. With K = 2 the eruptions have no such trouble: 100 of 100 random starts end at the same WSS, 79.28, because the two groups are far apart.
+:::
+
+## Multiple starts
+
+::: {.incremental style="font-size: 0.7em"}
+- Run the algorithm from many random starts
+- Keep the final partition with the smallest WSS
+- `kmeans()`: the argument `nstart` is the number of random starts
+- `set.seed()` before `kmeans()`: the starts are random
+:::
+
+::: notes
+The remedy is to run the algorithm from many random starts and keep the final partition with the smallest WSS. kmeans() does this with its argument nstart, the number of random starts, and returns the best; by default it runs a refinement of the algorithm above, which is not taught. Each start costs one run of the algorithm, which is fast, so 20 or 50 starts is common. Many starts make it likely, not certain, that the smallest WSS found is the smallest possible. Because the starts are random, set.seed() before kmeans() makes the result reproducible.
+:::
+
+# Fitting
+
+::: notes
+The data are the standardized eruptions, with K = 2. This part fits K-means with kmeans() and reads the centroids and sizes in the units of the data.
+:::
+
+## kmeans
+
+::: {.code-med}
+```r
+# Standardized features, and K-means with K = 2 from 20 random starts.
+x <- scale(faithful)
+set.seed(seed)
+fit <- kmeans(x, centers = 2, nstart = 20)
+
+# Cluster sizes, and the centroids in minutes (the cluster means).
+fit$size
+aggregate(faithful, by = list(cluster = fit$cluster), FUN = mean)
+```
+
+```
+[1] 174  98
+  cluster eruptions  waiting
+1       1  4.296328 80.08046
+2       2  2.052204 54.59184
+```
+:::
+
+::: notes
+fit$cluster holds each eruption's cluster, fit$centers the centroids of the standardized features, and fit$tot.withinss the WSS. The cluster numbers are arbitrary labels: another seed can swap them. In this printout the long cluster is cluster 1; the figure on the next slide numbers the clusters by increasing duration, so there cluster 1 is the short eruptions, 98 of them, and cluster 2 the long ones, 174. The two printouts are the two last lines of the chunk, the cluster sizes and the cluster means of the explanatory variables in minutes. The chunk creates x, the standardized features, which the Implementation slide used.
+:::
+
+## Centroids and sizes
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/fit-figure-1.png){height=580 fig-align="center"}
+
+::: notes
+The figure shows the two clusters, with crosses at the centroids. The centroids are the cluster means. The figure numbers the clusters by increasing duration; kmeans() numbers them arbitrarily, and in the printout of the previous slide the long cluster is cluster 1. The short cluster's centroid is an eruption of 2.05 minutes followed by a wait of 54.6 minutes, and the long cluster's an eruption of 4.30 minutes followed by a wait of 80.1 minutes. Long eruptions are followed by waits about 25 minutes longer than short ones. The short cluster holds 98 eruptions and the long cluster 174, so about 64% of the recorded eruptions were long. The clusters are the two groups seen in the first plot, and the same partition the K-means algorithm found from its single start (identical, eruption by eruption). The WSS is 14.6% of the total sum of squares of the standardized features, which kmeans() reports as fit$totss. The centroids and sizes describe the eruptions in the data. K-means as defined here is an algorithm, not a model for how the data were generated, so this lecture attaches no standard error to them; the likelihood in the Connections section is one model under which the centroids are estimates. If Unstandardized features is dropped, say: fit to the explanatory variables in minutes, K-means with K = 2 puts 4 of the 272 eruptions in a different cluster; waiting time alone already separates the two groups, so the distance in minutes, which is almost all waiting time, still finds them; the neighborhoods of the Scale slide show where the two distances differ.
+:::
+
+## Unstandardized features
+
+::: {.code-med}
+```r
+# The same fit to the explanatory variables in minutes.
+set.seed(seed)
+fit_raw <- kmeans(faithful, centers = 2, nstart = 20)
+n_differ <- min(sum(fit_raw$cluster != fit$cluster),
+                sum(fit_raw$cluster == fit$cluster))
+```
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- `n_differ`: 4 of the 272 eruptions in a different cluster
+:::
+
+::: notes
+Fit to the explanatory variables in minutes, K-means with K = 2 puts 4 of the 272 eruptions in a different cluster. Waiting time alone already separates the two groups, so the distance in minutes, which is almost all waiting time, still finds them; the neighborhoods in the Scale section show where the two distances differ. The chunk uses seed (20261129) and fit (the kmeans slide's fit), assigns n_differ and prints nothing; the 4 and the 272 are the chapter's inline values. If this slide is dropped, say these sentences on Centroids and sizes.
+:::
+
+# Number of clusters
+
+::: notes
+The data are the standardized eruptions. K-means returns K clusters for whatever K it is given; this part shows what happens as K grows and why the within-cluster sum of squares cannot choose it.
+:::
+
+## Larger K
+
+::: {.panel-tabset .sq-tabs}
+
+### K = 3
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/k3-figure-1.png)
+
+### K = 4
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/k4-figure-1.png)
+
+### K = 5
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/k5-figure-1.png)
+
+### Within-cluster sum of squares
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/elbow-figure-1.png)
+
+:::
+
+::: notes
+The figure shows the best of 20 starts for K = 3, 4, and 5, and the within-cluster sum of squares against K. K-means returns K clusters for whatever K it is given. With K = 3 it splits the long group, with K = 4 both groups, and with K = 5 the pieces get smaller still; each split is a cut through a continuous cloud, not a gap in the data.
+:::
+
+## Elbow
+
+::: {.incremental style="font-size: 0.7em"}
+- WSS never rises when a cluster is added; $K = n$: every observation is its own centroid, WSS is 0
+- Minimizing WSS over $K$ always chooses the largest $K$: the objective cannot choose $K$
+- Elbow: the $K$ after which the curve flattens, a judgment read from the plot
+:::
+
+::: notes
+The within-cluster sum of squares never rises when a cluster is added (the chapter says it falls; it falls here): from 542.0 with K = 1 to 79.3 with K = 2, a drop of 85%, and then by 13% to 29% for each further cluster. It must: the best partition into K + 1 clusters is at least as good as splitting one cluster of the best partition into K, and with K = n every observation is its own centroid and WSS is 0. Minimizing WSS over K would always choose the largest K, so the objective cannot choose K. An elbow, the K after which the curve flattens, is a judgment read from the plot, like the elbow of a scree plot; here it is at K = 2. Choosing K and checking whether the clusters are real are the subject of the third lecture.
+:::
+
+# Connections
+
+::: notes
+The data are the standardized eruptions. This part shows what the nearest-centroid assignment looks like, derives its boundaries, and relates K-means to linear discriminant analysis.
+:::
+
+## Nearest-centroid rule
+
+::: {.panel-tabset .sq-tabs}
+
+### K = 2
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/voronoi-2-figure-1.png)
+
+### K = 3
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/voronoi-3-figure-1.png)
+
+:::
+
+::: notes
+The figure shades every point of the plot by its nearest centroid, for the fits with K = 2 and K = 3. The shaded regions are separated by straight lines, and each line crosses the segment between two centroids at its midpoint, at a right angle. At the end of the algorithm, every observation lies in the region of its own centroid, since step 2 changes nothing. The next slide shows why.
+:::
+
+## Perpendicular bisector
+
+::: {style="font-size: 0.7em"}
+$x$ is equally far from centroids $m_k$ and $m_l$ when
+:::
+
+::: {style="font-size: 0.7em"}
+$$
+\begin{aligned}
+\left\|x - m_k\right\|^2 = \left\|x - m_l\right\|^2
+&\iff -2x^\top m_k + \left\|m_k\right\|^2 = -2x^\top m_l + \left\|m_l\right\|^2 \\
+&\iff \left(m_l - m_k\right)^\top\left(x - \frac{m_k + m_l}{2}\right) = 0,
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Linear in $x$: the line (a hyperplane for $p > 2$) through the midpoint $(m_k + m_l)/2$ with normal vector $m_l - m_k$, the **perpendicular bisector**
+- Nearer to $m_k$ than to every other centroid: an intersection of half-planes, a convex region (a polygon, possibly unbounded), the **Voronoi cell**
+:::
+
+::: notes
+The algebra shows why. A point x is equally far from centroids m_k and m_l when the display holds, after cancelling the squared norm of x from both sides (the chapter writes the display on one line; the slide breaks it before the second equivalence). The last equation is linear in x: it is the line (for p = 2; a hyperplane for larger p) through the midpoint with normal vector m_l - m_k, the perpendicular bisector of the segment from m_k to m_l. The region nearer to m_k than to every other centroid is an intersection of half-planes, a convex region (a polygon, possibly unbounded) called a Voronoi cell. K-means therefore divides the feature space into K convex cells, one per cluster, and a new eruption would be assigned to the cluster of the cell it falls in.
+:::
+
+## Discriminant analysis
+
+::: {style="font-size: 0.7em"}
+LDA, common spherical covariance, classes unknown:
+:::
+
+::: {style="font-size: 0.8em"}
+$$X_i \stackrel{ind}{\sim} N_p\left(\mu_k, \sigma^2\mathbf{I}\right) \quad \text{for } i \in C_k,$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $X_i$ — random vector of features of observation $i$ (observed value $x_i$)
+- $\mu_k$ — mean of cluster $k$; $\sigma^2$ — common variance
+- $\mathbf{I}$ — $p \times p$ identity matrix
+- the cluster of each observation is a parameter, estimated along with the means
+:::
+
+::: notes
+Linear discriminant analysis, with K classes, models the features of class k as normal with mean mu_k and a covariance shared by every class. Take that covariance to be spherical, sigma^2 times the identity: every feature has variance sigma^2 in every class, and the features are uncorrelated within a class. Now suppose the classes are unknown, so that the class of each observation, the cluster it belongs to, is a parameter to estimate along with the means: the display.
+:::
+
+## Discriminant analysis: likelihood
+
+::: {style="font-size: 0.7em"}
+$$
+\begin{aligned}
+\ell\left(C_1, \ldots, C_K, \mu_1, \ldots, \mu_K, \sigma^2\right) = {} & -\frac{np}{2}\log\left(2\pi\sigma^2\right) \\
+& - \frac{1}{2\sigma^2}\sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - \mu_k\right\|^2.
+\end{aligned}
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- Any $\sigma^2$: maximizing over the clusters and the means minimizes the double sum, the $Q$ of the proof
+- Its minimum over the means is WSS, at $\widehat\mu_k = \bar x_{C_k}$
+- **K-means is maximum likelihood for normal clusters with a common spherical covariance, with each observation assigned to exactly one cluster** (a hard assignment)
+:::
+
+::: notes
+The log-likelihood is the display (the chapter writes it on one line; the slide breaks it before the second term). For any sigma^2, maximizing over the clusters and the means minimizes the double sum, the Q of the proof above, whose minimum over the means is WSS at mu-hat_k = xbar_{C_k}. K-means is maximum likelihood for normal clusters with a common spherical covariance, with each observation assigned to exactly one cluster, a hard assignment. With known classes, LDA with Sigma = sigma^2 I and equal prior probabilities assigns a point to the class with the nearest mean, by the same algebra as above, so its boundaries are the same perpendicular bisectors. With unequal priors, LDA moves the boundary between classes k and l toward the less common class, by sigma^2 |log(pi_k / pi_l)| over the distance ||mu_l - mu_k|| between the means, along the segment. K-means has no prior probabilities: its boundaries depend on the centroids only.
+:::
+
+## Limitations
+
+::: {.incremental style="font-size: 0.7em"}
+- **Unequal spread or size.** The boundary is the bisector whatever the spread or the size of the two clusters, so a widely spread cluster can lose its edge to a compact neighbor
+- **Non-spherical shapes.** Cells are convex, so an elongated, curved, or ring-shaped group is cut into pieces rather than found whole
+- **Outliers.** A centroid is a mean, so one distant observation pulls it
+:::
+
+::: notes
+The likelihood names what K-means assumes, and so what it cannot find. Unequal spread or size: the boundary is the bisector whatever the spread or the size of the two clusters, so a widely spread cluster can lose its edge to a compact neighbor. The long eruptions are the larger group and slightly more spread out in duration (standard deviation 0.41 against 0.30 minutes); the K = 2 boundary sits halfway between the centroids regardless, and with groups this far apart it does no harm here. Non-spherical shapes: cells are convex, so an elongated, curved, or ring-shaped group is cut into pieces rather than found whole. The eruptions have no such group; the splits with K = 3 to 5 show only that K-means cannot tell a cut through a single cloud from a gap. Outliers: a centroid is a mean, so one distant observation pulls it. If Outliers is dropped, say: if the longest wait, 96 minutes, had been recorded as 960, K-means with K = 2 would still find the two kinds of eruption (2 eruptions change cluster), but the centroid of the long cluster would wait 85.0 minutes instead of 80.1, longer than 83% of the eruptions in it; the error also raises the standard deviation of waiting time from 13.6 to 55.6 minutes, so after standardization waiting time counts for much less in every distance.
+:::
+
+## Outliers
+
+::: {.code-med}
+```r
+# One waiting time recorded with a misplaced decimal: 960 for 96.
+faithful_error <- faithful
+error_row <- which.max(faithful$waiting)
+faithful_error$waiting[error_row] <- 10 * faithful$waiting[error_row]
+
+set.seed(seed)
+fit_error <- kmeans(scale(faithful_error), centers = 2, nstart = 20)
+aggregate(faithful_error, by = list(cluster = fit_error$cluster), FUN = mean)
+```
+
+```
+  cluster eruptions  waiting
+1       1  4.298339 85.01724
+2       2  2.048633 54.64286
+```
+:::
+
+::: notes
+If the longest wait, 96 minutes, had been recorded as 960, K-means with K = 2 would still find the two kinds of eruption (2 eruptions change cluster), but the centroid of the long cluster would wait 85.0 minutes instead of 80.1, longer than 83% of the eruptions in it. The error also raises the standard deviation of waiting time from 13.6 to 55.6 minutes, so after standardization waiting time counts for much less in every distance. The chunk uses seed (20261129) and fit (the kmeans slide's fit). The printout is the cluster means of the data with the error, in minutes: cluster 1, the long eruptions, has mean waiting time 85.02 against 80.08 without the error. If this slide is dropped, say the sentences in the notes of Limitations.
+:::
+
+## Conclusion
+
+- Clustering has no response, so no test error
+- Euclidean distance adds up every feature: standardize first
+- K-means minimizes the within-cluster sum of squares by alternating assign and update steps
+- It stops at a local optimum: use many random starts
+- The within-cluster sum of squares cannot choose $K$
+- Convex cells with straight boundaries: it favors round clusters of similar spread and is pulled by outliers
+
+::: notes
+Clustering looks for groups among observations without a response, so there is no test error to minimize. K-means measures dissimilarity by Euclidean distance, which adds up squared differences in every feature, so the features are standardized unless their spreads are comparable. The K-means problem partitions the observations into K clusters to minimize the total within-cluster variation, which equals twice the within-cluster sum of squares to the centroids. There are too many partitions to try them all. The K-means algorithm alternates two steps, assigning each observation to its nearest centroid and replacing each centroid by its cluster's mean; each step minimizes the objective with the other held fixed, so the objective never increases, and the algorithm stops at a local optimum that depends on the random start. Running many starts and keeping the best, kmeans(nstart = ), is the remedy. The centroids are cluster means, read in the units of the data. The objective falls with every added cluster, so it cannot choose K. K-means divides the feature space into convex cells bounded by perpendicular bisectors of the centroids; it is maximum likelihood for normal clusters with a common spherical covariance and hard assignments, LDA's rule without the labels or the prior probabilities, so it favors round clusters of similar spread and is pulled by outliers.
+
+The next lecture, hierarchical clustering, builds a whole sequence of clusterings at once, a tree called a dendrogram, from a dissimilarity between observations and between clusters, so that K need not be chosen in advance.
+:::

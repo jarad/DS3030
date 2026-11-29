@@ -1,0 +1,707 @@
+---
+title: "Hierarchical Clustering"
+format:
+  revealjs:
+    slide-number: true
+    width: 1280
+    height: 720
+    code-line-numbers: false
+    auto-stretch: false
+    footer: "DS 3030"
+    include-in-header:
+      text: |
+        <script type="text/x-mathjax-config">
+        MathJax.Hub.Config({"HTML-CSS": {availableFonts: [], preferredFont: null, webFont: "TeX"}});
+        </script>
+        <style>
+        .reveal table { font-size: 0.8em; }
+        .reveal .panel-tabset-tabby a { font-size: 0.6em; }
+        .reveal .panel-tabset { margin-top: -40px; }
+        .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
+        .reveal .panel-tabset .tab-content p { margin: 0; }
+        .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
+        .reveal .panel-tabset .tab-content.wide-tabs img { max-width: none; max-height: 560px; }
+        .reveal .panel-tabset .tab-content.sq-tabs img { max-height: 560px; }
+        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .columns { align-items: flex-start; }
+        .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
+        .reveal .columns pre { margin: 0; }
+        .reveal .columns pre code { max-height: none; }
+        .reveal pre { margin: 0; }
+        .reveal pre code { max-height: none; }
+        .reveal .code-small pre { font-size: 0.42em; }
+        .reveal .code-med pre { font-size: 0.5em; }
+        .reveal .code-small pre code, .reveal .code-med pre code { max-height: none !important; }
+        .reveal .code-wrap pre, .reveal .code-wrap pre code { white-space: pre-wrap; }
+        .reveal h2 { white-space: nowrap; font-size: 1.35em; }
+        .reveal[data-navigation-mode="linear"] section.title-slide:not(#title-slide) h1 { white-space: nowrap; font-size: 1.45em; }
+        </style>
+execute:
+  enabled: false
+---
+
+## Today
+
+<!-- derived-from: 12-unsupervised/20-hierarchical-clustering.qmd @ uncommitted -->
+
+::: {.columns}
+::: {.column style="width: 50%; font-size: 0.85em"}
+- State arrests
+  - Data
+  - Scales
+- Dissimilarity
+  - Euclidean distance
+  - Standardization
+- Agglomerative algorithm
+  - Eight states
+  - Fusions
+  - Implementation
+  - All states
+- Dendrogram
+  - Height
+  - Cutting
+:::
+::: {.column style="width: 50%; font-size: 0.85em"}
+- Scale dependence
+  - Unstandardized
+  - Standardized
+- Linkage
+  - Four linkages
+  - Tree comparison
+  - Cluster sizes
+  - Inversions
+- K-means comparison
+  - Nesting
+  - Within-cluster variation
+- Reporting
+  - Cluster means
+  - Checklist
+:::
+:::
+
+::: notes
+Distilled from the chapter's five learning objectives: what a dendrogram records, reading the dissimilarity at which two observations or clusters fuse from the vertical axis rather than from horizontal proximity, and why cutting at different heights gives nested clusterings; carrying out agglomerative clustering with complete linkage by hand from a small dissimilarity matrix, recording the fusion heights; defining complete, single, average, and centroid linkage, and predicting the chaining of single linkage and the inversions of centroid linkage; why the explanatory variables are standardized before Euclidean dissimilarities are computed, which variable dominates when they are not, and Euclidean versus correlation-based dissimilarity; and comparing hierarchical clustering with K-means clustering (nesting, within-cluster variation, cost, agreement at the same K) and reporting a clustering. The agenda is in the order of the deck, which follows the chapter, and names every part and the main subsections the deck spends slides on. The six optional slides (Correlation-based distance, Horizontal order, Assault by cluster, No inversions, Agreement, Cost) have no agenda line of their own, so no agenda line is skipped when one is dropped. The collapsed Code callouts, the For example callout of Correlation-based distance and the Beyond this course callout (Ward's method, leaf order, divisive clustering) are not in the deck; the chapter's open chunks that are not slides are listed in the outline.
+
+This is the second of three lectures on clustering, and it is examined on the final. K-means clustering asks for the number of clusters K before it starts and returns one partition C_1, ..., C_K of the observations. Hierarchical clustering returns a tree, the dendrogram, from which a clustering into any number of clusters, from 1 to n, can be read without refitting. As in the previous lecture, K is the number of clusters (in the discriminant analysis lectures it was the number of classes, and in KNN the number of neighbors). There is still no response: every observation is used, there are no training and test observations, and there is no test error to estimate. The reading is ISLR2 Section 12.4.2.
+
+Timing: one 50-minute period on Wed 2026-12-02. The core slides, the agenda and 27 content slides, come to 40.0 minutes. The six optional slides add 6.0 minutes, 46.0 in all, so even with every optional slide the period has 4 minutes left. They are in the drop order, the first to drop first: Agreement (1 minute), Assault by cluster (1), Cost (1), No inversions (0.5), Correlation-based distance (1) and Horizontal order (1.5). Teach the core in the order of the deck and add the optional slides only if time is left; each affected core slide's notes say what to say if the optional slide is dropped. The next lecture, clustering in practice, takes up how to choose the number of clusters and how to check that a clustering is stable and agrees with structure known from outside the data.
+:::
+
+# State arrests
+
+::: notes
+Question: which US states are alike in their rates of violent-crime arrests and in how urban they are, and how do the groups differ? The data are datasets::USArrests. This part introduces the data and shows why scale will matter: the variables are in different units and spread very differently.
+:::
+
+## Data
+
+::: {style="font-size: 0.7em"}
+- Observations: states (1973)
+- Response: none
+- Explanatory variables ($p = 4$):
+  - `Murder`: arrests per 100,000 residents
+  - `Assault`: arrests per 100,000 residents
+  - `Rape`: arrests per 100,000 residents
+  - `UrbanPop`: percent of the population living in urban areas
+:::
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- States: 50
+:::
+
+::: notes
+datasets::USArrests records, for each of the 50 US states in 1973, the arrests per 100,000 residents for murder, assault, and rape, and the percent of the population living in urban areas. The observations are states; the four columns are the explanatory variables. There is no response variable. The chapter's open chunk shows head(arrests), the first six states: Alabama 13.2, 236, 58, 21.2; Alaska 10.0, 263, 48, 44.5; Arizona 8.1, 294, 80, 31.0; Arkansas 8.8, 190, 50, 19.5; California 9.0, 276, 91, 40.6; Colorado 7.9, 204, 78, 38.7. The data's help page notes one transcription error, Maryland's UrbanPop (recorded as 67; the source gives 76.6); this lecture uses the data as recorded.
+:::
+
+## Scales
+
+::: {.panel-tabset .sq-tabs}
+
+### Scales
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/scales-figure-1.png)
+
+### Murder and assault
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/murder-assault-figure-1.png)
+
+### Urban population and rape
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/urban-rape-figure-1.png)
+
+:::
+
+::: notes
+The first tab plots all four explanatory variables on one axis, in their own units; the other two plot pairs of them, each state a point labeled with its postal abbreviation. Assault arrests run from 45 to 337 per 100,000, while murder arrests stay below 18: the standard deviations are Murder 4.4, Assault 83.3, UrbanPop 14.5, and Rape 9.4. Murder and assault rise together (correlation 0.80), with southern states such as Georgia, Mississippi, and Louisiana high on murder. Rape arrests rise with urban population (correlation 0.41), with Nevada, Alaska, and California highest. Neither scatterplot shows clearly separated groups.
+:::
+
+# Dissimilarity
+
+::: notes
+Clustering needs a dissimilarity between two observations, a number that is small when they are alike. This part defines the Euclidean distance and explains why the features are the standardized explanatory variables.
+:::
+
+## Euclidean distance
+
+::: {style="font-size: 0.8em"}
+$$d(x_i, x_{i'}) = \left[\sum_{j=1}^p\left(x_{ij} - x_{i'j}\right)^2\right]^{1/2},$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $x_i = \left(x_{i1}, \ldots, x_{ip}\right)^\top$ — the $p$ features of observation $i = 1, \ldots, n$, a column without a leading 1
+- $d(x_i, x_{i'})$ — dissimilarity between observations $i$ and $i'$
+:::
+
+::: notes
+This is the dissimilarity of the K-means lecture, whose within-cluster variation adds up squared distances; dist() and hclust() use the distance itself. Each feature contributes its squared difference. Averaged over all n^2 ordered pairs of observations, the contribution of feature j is twice the variance of feature j computed with divisor n (the chapter's display: the cross term vanishes because deviations from the mean sum to 0). The standardization below uses divisor n - 1, which multiplies every feature's variance by the same factor, n/(n - 1), and leaves the shares unchanged. Summing over the features, a feature's share of the average squared distance is its share of the total variance. If the four explanatory variables of the states enter as recorded, Assault's share of the average squared distance between two states is 95.6%, and Murder's 0.26%. The section on scale dependence shows that the distance between two states is then, almost exactly, their difference in assault arrests.
+:::
+
+## Standardization
+
+::: {style="font-size: 0.8em"}
+$$x_{ij} = \frac{v_{ij} - \bar v_j}{s_j},$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $v_{ij}$ — explanatory variable $j$ of state $i$ as recorded
+- $\bar v_j$, $s_j$ — its mean and standard deviation over the $n$ states
+- $x_{ij}$ — feature $j$ of state $i$
+:::
+
+::: notes
+The features are the standardized explanatory variables; the standard deviation has divisor n - 1, as scale() computes. Every feature then has variance 1 and the same share, 1/p, of the average squared distance. Standardizing is the choice made for ridge regression, the lasso, principal components, the support vector classifier, and K-means clustering, for the same reason here: the explanatory variables are in different units (arrests per 100,000 for three different crimes, and a percent), and their spreads in those units say nothing about which matters more for similarity. The section on scale dependence below compares the clusterings with and without it. If Correlation-based distance is dropped, say: a different dissimilarity looks at the shape of an observation's profile rather than its level, and two observations whose features rise and fall together are close, whatever their levels; it suits features that are measurements of the same kind on the same scale, such as the amounts one shopper spends on each of p products, where the pattern of purchases matters more than the total spent; the four features of a state are different quantities, and a correlation across four numbers is unstable, so this lecture uses Euclidean distance.
+:::
+
+## Correlation-based distance
+
+::: {style="font-size: 0.65em"}
+$$1 - r(x_i, x_{i'}), \qquad r(x_i, x_{i'}) = \frac{\sum_j\left(x_{ij} - \bar x_{i\cdot}\right)\left(x_{i'j} - \bar x_{i'\cdot}\right)}{\left[\sum_j\left(x_{ij} - \bar x_{i\cdot}\right)^2\sum_j\left(x_{i'j} - \bar x_{i'\cdot}\right)^2\right]^{1/2}},$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $r(x_i, x_{i'})$ — correlation between the $p$ features of observation $i$ and those of observation $i'$
+- $\bar x_{i\cdot} = \frac{1}{p}\sum_j x_{ij}$ — mean of observation $i$'s features, averaged over the features rather than the observations
+:::
+
+::: notes
+A different dissimilarity looks at the shape of an observation's profile rather than its level: two observations whose features rise and fall together are close, whatever their levels. It suits features that are measurements of the same kind on the same scale, such as the amounts one shopper spends on each of p products, where the pattern of purchases matters more than the total spent. The four features of a state are different quantities, and a correlation across four numbers is unstable, so this lecture uses Euclidean distance. The chapter's For example callout (Idaho and Arizona) is not in the deck. If this slide is dropped, say these sentences on Standardization.
+:::
+
+# Agglomerative algorithm
+
+::: notes
+The algorithm is easiest to follow on a few states. This part works through eight states by hand, states the algorithm, implements it in R, and then fits all 50 states with hclust().
+:::
+
+## Eight states
+
+::: {.panel-tabset .sq-tabs}
+
+### Recorded values
+
+|State          |Abbreviation | Murder| Assault| UrbanPop| Rape|
+|:--------------|:------------|------:|-------:|--------:|----:|
+|Iowa           |IA           |    2.2|      56|       57| 11.3|
+|Vermont        |VT           |    2.2|      48|       32| 11.2|
+|North Dakota   |ND           |    0.8|      45|       44|  7.3|
+|Florida        |FL           |   15.4|     335|       80| 31.9|
+|California     |CA           |    9.0|     276|       91| 40.6|
+|Nevada         |NV           |   12.2|     252|       81| 46.0|
+|Mississippi    |MS           |   16.1|     259|       44| 17.1|
+|North Carolina |NC           |   13.0|     337|       45| 16.1|
+
+### Dissimilarities
+
+|   |   IA|   VT|   ND|   FL|   CA|   NV|   MS|   NC|
+|:--|----:|----:|----:|----:|----:|----:|----:|----:|
+|IA | 0.00| 1.73| 1.05| 5.27| 4.97| 5.22| 4.16| 4.30|
+|VT | 1.73| 0.00| 0.98| 6.08| 6.03| 6.04| 4.20| 4.39|
+|ND | 1.05| 0.98| 0.00| 6.04| 5.87| 6.05| 4.48| 4.58|
+|FL | 5.27| 6.08| 6.04| 0.00| 2.03| 1.95| 3.09| 3.00|
+|CA | 4.97| 6.03| 5.87| 2.03| 0.00| 1.20| 4.42| 4.28|
+|NV | 5.22| 6.04| 6.05| 1.95| 1.20| 0.00| 4.11| 4.18|
+|MS | 4.16| 4.20| 4.48| 3.09| 4.42| 4.11| 0.00| 1.18|
+|NC | 4.30| 4.39| 4.58| 3.00| 4.28| 4.18| 1.18| 0.00|
+
+:::
+
+::: notes
+The first tab lists eight of the states, with the explanatory variables as recorded. The second tab is their dissimilarity matrix: the Euclidean distances from the features standardized over all 50 states. The smallest dissimilarity is 0.98, between Vermont and North Dakota. Three groups stand out: Iowa, Vermont, and North Dakota are within 1.73 of one another, as are Florida, California, and Nevada (within 2.03) and Mississippi and North Carolina (1.18).
+:::
+
+## Fusions
+
+::: {.incremental style="font-size: 0.8em"}
+1. Start with $n$ clusters, one observation each, and compute the $n(n - 1)/2$ dissimilarities between pairs of observations
+2. For $m = n, n - 1, \ldots, 2$ clusters: find the two clusters with the smallest dissimilarity and **fuse** them, recording that dissimilarity as the **height** of the fusion; then compute the dissimilarities between the new cluster and the $m - 2$ others
+:::
+
+::: notes
+Agglomerative (bottom-up) hierarchical clustering builds the tree from the leaves. Here m is the current number of clusters. After n - 1 fusions all observations are in one cluster. The next slide defines the dissimilarity between two clusters, the linkage.
+:::
+
+## Complete linkage
+
+::: {style="font-size: 0.8em"}
+$$d(C, C') = \max_{i \in C,\, i' \in C'} d(x_i, x_{i'}),$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $C$, $C'$ — two clusters, sets of observation indices
+- $d(C, C')$ — the **linkage**, the dissimilarity between two clusters
+:::
+
+::: notes
+The dissimilarity between two clusters C and C', written d(C, C'), is the linkage. This lecture starts with complete linkage, the largest dissimilarity between a member of one and a member of the other. For two single observations it is their dissimilarity. The section on linkage defines three others.
+:::
+
+## Implementation
+
+::: {.code-med}
+```r
+# Complete-linkage agglomeration: fuse the two closest clusters until one
+# is left, recording each fusion and its height.
+agglomerate <- function(D) {
+  clusters <- as.list(rownames(D))
+  fusions <- NULL
+
+  while (length(clusters) > 1) {
+    pairs <- combn(length(clusters), 2)
+    linkage <- apply(pairs, 2, function(ab) {
+      max(D[clusters[[ab[1]]], clusters[[ab[2]]]])
+    })
+    best <- pairs[, which.min(linkage)]
+
+    fusion <- tibble(first = toString(clusters[[best[1]]]),
+                     second = toString(clusters[[best[2]]]),
+                     height = min(linkage))
+    fusions <- bind_rows(fusions, fusion)
+    clusters <- c(clusters[-best], list(unlist(clusters[best])))
+  }
+  fusions
+}
+```
+:::
+
+::: notes
+The function is the algorithm, written for a dissimilarity matrix D whose row names label the observations. Each pass of the loop computes the complete linkage between every pair of current clusters (the largest entry of D across them), fuses the pair with the smallest linkage, and records the two clusters and the height. The chunk assigns the function and prints nothing; the next slide applies it to the eight states.
+:::
+
+## Implementation: check
+
+::: {.code-med}
+```r
+# The eight states, from scratch and with hclust().
+fusions_8 <- agglomerate(D_8)
+hc_8 <- hclust(as.dist(D_8), method = "complete")
+
+all.equal(fusions_8$height, hc_8$height)
+```
+
+```
+[1] TRUE
+```
+:::
+
+::: notes
+Applied to the eight states, the fusion heights agree with hclust()'s. D_8 is the dissimilarity matrix of the Eight states slide, which the chapter defines in an earlier chunk, so it is not on the slide.
+:::
+
+## Fusion table
+
+| Step| Clusters left|Fused cluster |With cluster       | Height|
+|----:|-------------:|:-------------|:------------------|------:|
+|    1|             7|VT            |ND                 |   0.98|
+|    2|             6|MS            |NC                 |   1.18|
+|    3|             5|CA            |NV                 |   1.20|
+|    4|             4|IA            |VT, ND             |   1.73|
+|    5|             3|FL            |CA, NV             |   2.03|
+|    6|             2|MS, NC        |FL, CA, NV         |   4.42|
+|    7|             1|IA, VT, ND    |MS, NC, FL, CA, NV |   6.08|
+
+::: notes
+The fusion sequence, with the number of clusters left after each fusion. At step 4 Iowa joins the cluster of Vermont and North Dakota at height 1.73, its dissimilarity to Vermont, not 1.05, its dissimilarity to North Dakota: complete linkage takes the larger. The three groups of the dissimilarity matrix are complete after step 5, and the last two fusions join them, at heights 4.42 and 6.08.
+:::
+
+## Eight states: dendrogram
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/eight-dendrogram-figure-1.png){height=560 fig-align="center"}
+
+::: notes
+The dendrogram draws the table. Each fusion is a horizontal bar at its height, joining the two clusters it fuses; each state is a leaf at height 0. The heights of the 7 bars are the heights in the table, and the three groups of the dissimilarity matrix are the three branches joined by the last two bars.
+:::
+
+## All states
+
+::: {.code-med}
+```r
+# Complete-linkage hierarchical clustering of the 50 standardized states.
+d_states <- dist(features)
+hc_complete <- hclust(d_states, method = "complete")
+
+hc_complete
+```
+
+```
+
+Call:
+hclust(d = d_states, method = "complete")
+
+Cluster method   : complete 
+Distance         : euclidean 
+Number of objects: 50 
+```
+:::
+
+::: notes
+hclust() takes the dissimilarities, as dist() returns them, and a linkage. features is the standardized matrix of the Standardization section, scale(arrests), defined in an earlier chunk of the chapter. The fitted object stores the n - 1 = 49 fusions (merge), their heights (height), and the left-to-right order of the leaves (order).
+:::
+
+# Dendrogram
+
+::: notes
+The dendrogram of the 50 states: reading its heights, and cutting it into clusters.
+:::
+
+## Height
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/full-dendrogram-figure-1.png){width=1200 fig-align="center"}
+
+::: notes
+The dendrogram of the 50 states, each labeled by its postal abbreviation. The height of a fusion is the linkage of the two clusters it joins; with complete linkage, every pair of states below a bar at height h is within dissimilarity h of each other. Of the 49 fusions, 80% are below height 2, a Euclidean distance of 2 in standardized features. The last fusion, at height 6.08, joins two branches of 31 and 19 states, from left to right. If Horizontal order is dropped, say: the leaves have to be drawn in some order; each fusion's two branches can be swapped without changing the tree, so there are 2^(n - 1) drawings of the same dendrogram, and the order of the leaves carries little information; hclust() puts the tighter branch, the one whose last fusion is lower, on the left, and orders two single observations by their position in the data; similarity is read on the vertical axis, the height of the lowest bar that joins two observations, not their distance along the horizontal axis.
+:::
+
+## Horizontal order
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/neighbors-figure-1.png){width=1200 fig-align="center"}
+
+::: notes
+The leaves have to be drawn in some order. Each fusion's two branches can be swapped without changing the tree, so there are 2^(n - 1) drawings of the same dendrogram, and the order of the leaves carries little information. hclust() puts the tighter branch, the one whose last fusion is lower, on the left, and orders two single observations by their position in the data. Utah (UT) and Colorado (CO), triangles, are side by side, but they fuse only at the root, height 6.08. Their dissimilarity is 2.25, and 203 pairs of states farther apart than that fuse lower. Similarity is read on the vertical axis: the height of the lowest bar that joins two observations, not their distance along the horizontal axis. If this slide is dropped, say these sentences on Height.
+:::
+
+## Cutting
+
+::: {.panel-tabset .wide-tabs}
+
+### K = 2
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/cut-2-figure-1.png)
+
+### K = 3
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/cut-3-figure-1.png)
+
+### K = 4
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/cut-4-figure-1.png)
+
+:::
+
+::: notes
+A horizontal line across the dendrogram at height h cuts it into the branches that hang below it: each branch is a cluster. Between the fusion that leaves K clusters and the one that leaves K - 1, every cut gives the same K clusters. Moving the cut down from K = 2 to K = 4 splits one cluster at a time: each cluster at a lower cut lies inside one cluster at a higher cut. The clusterings are nested, because they come from one tree. The 50 states fall into clusters of 31 and 19 at K = 2 and 10, 21, 11, and 8 at K = 4, from left to right. The fusions that leave three and two clusters are only 0.02 apart in height, so the cuts that give K = 3 lie in a narrow band. The tree gives every K at once, but does not say which K to use; that is the subject of the next lecture. This lecture uses K = 4 for illustration. The chapter's chunk order puts the cutree() slide before these figures; the deck shows the figures first.
+:::
+
+## cutree
+
+::: {.code-med}
+```r
+# Four clusters from the complete-linkage tree.
+cluster_4 <- cutree(hc_complete, k = 4)
+
+table(cluster_4)
+```
+
+```
+cluster_4
+ 1  2  3  4 
+ 8 11 21 10 
+```
+:::
+
+::: notes
+cutree() cuts at a number of clusters (k) or a height (h). It numbers the clusters in the order their first member appears in the data, so Alabama's cluster is 1; the figures number them from left to right, which is why these sizes, 8, 11, 21 and 10, are in a different order from the sizes read off the K = 4 tab, 10, 21, 11 and 8.
+:::
+
+# Scale dependence
+
+::: notes
+The same complete-linkage clustering, with the four explanatory variables as recorded and with them standardized, each cut into four clusters.
+:::
+
+## Unstandardized and standardized
+
+::: {.panel-tabset .wide-tabs}
+
+### Unstandardized
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/raw-dendrogram-figure-1.png)
+
+### Standardized
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/std-dendrogram-figure-1.png)
+
+:::
+
+::: notes
+Unstandardized, the heights are in the recorded units, the last fusion at 293.6, and the four clusters are bands of assault arrests that do not overlap: 45-120, 145-211, 236-300, and 335-337. The distance between two states as recorded has correlation 0.997 with their difference in assault arrests alone; between standardized features, 0.75. Standardized, the clusters overlap in assault arrests, because murder, rape, and urban population now count as much. The course uses the standardized clustering. The explanatory variables are in different units, and nothing about the question says that assault arrests should contribute 366 times as much to the squared distance as murder arrests, which is what their recorded variances imply. If the variables shared a unit in which their spreads were comparable, as three measurements in mm might, standardizing would be a choice too, and could inflate a feature that barely varies. If Assault by cluster is dropped, the sentences above already carry the bands of assault arrests and their overlap.
+:::
+
+## Assault by cluster
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/assault-cluster-figure-1.png){height=560 fig-align="center"}
+
+::: notes
+Each state's assault arrests against its cluster, under each version of the clustering. Unstandardized, the clusters are bands of assault arrests that do not overlap; standardized, they overlap, because murder, rape, and urban population now count as much. If this slide is dropped, say these sentences on Unstandardized and standardized.
+:::
+
+## Two partitions
+
+::: {style="font-size: 0.7em"}
+Cluster numbers as `cutree()` gives them (data order), not left to right
+:::
+
+```
+              Standardized
+Unstandardized  1  2  3  4
+             1  5  8  1  0
+             2  2  2 10  0
+             3  0  0 10 10
+             4  1  1  0  0
+```
+
+::: notes
+The two four-cluster partitions, unstandardized in the rows and standardized in the columns (cluster numbers are labels only). They are the numbers `cutree()` gives, in the order of the data, as on the cutree slide; the figures and the Cluster means table number the clusters from left to right in the dendrogram, so a number here is not the number of the same cluster there.
+:::
+
+# Linkage
+
+::: notes
+Four ways to turn the dissimilarities between observations into a dissimilarity between clusters, the trees they give on the states, and the one that can invert.
+:::
+
+## Four linkages
+
+::: {style="font-size: 0.7em"}
+- **Complete**: the largest dissimilarity, $d(C, C') = \max_{i \in C,\, i' \in C'} d(x_i, x_{i'})$
+- **Single**: the smallest, $d(C, C') = \min_{i \in C,\, i' \in C'} d(x_i, x_{i'})$
+- **Average**: the mean of all of them, $d(C, C') = \frac{1}{|C||C'|}\sum_{i \in C}\sum_{i' \in C'} d(x_i, x_{i'})$
+- **Centroid**: the dissimilarity between the clusters' mean feature vectors, $d(C, C') = d\left(\bar x_C, \bar x_{C'}\right)$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $|C|$ — number of observations in cluster $C$
+- $\bar x_C = \frac{1}{|C|}\sum_{i \in C}x_i$ — **centroid** of cluster $C$, the vector of its feature means, as in K-means clustering
+:::
+
+::: notes
+Four linkages summarize the block of dissimilarities between the members of two clusters, or the clusters' features, by one number. The next slide computes the four for two clusters of the eight states.
+:::
+
+## Four linkages: values
+
+::: {style="font-size: 0.7em"}
+Clusters $\{$MS, NC$\}$ and $\{$FL, CA, NV$\}$ of the eight states:
+:::
+
+```
+     FL   CA   NV
+MS 3.09 4.42 4.11
+NC 3.00 4.28 4.18
+```
+
+```
+complete   single  average centroid 
+    4.42     3.00     3.85     3.71 
+```
+
+::: notes
+The eight states' dissimilarities again, between the cluster of Mississippi and North Carolina and the cluster of Florida, California, and Nevada, the two clusters fused at step 6. The first printout is the block of dissimilarities between their members; the second is the four linkages. The single linkage, 3.00, is the dissimilarity between North Carolina and Florida, the closest pair across the two clusters; the complete linkage, 4.42, is that between Mississippi and California, the farthest pair. Average and centroid linkage fall between.
+:::
+
+## Tree comparison
+
+::: {.panel-tabset .wide-tabs}
+
+### Complete
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/complete-figure-1.png)
+
+### Single
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/single-figure-1.png)
+
+### Average
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/average-figure-1.png)
+
+### Centroid
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/centroid-figure-1.png)
+
+:::
+
+::: notes
+The four linkages applied to the 50 standardized states, each cut into four clusters. hclust()'s centroid method updates its dissimilarities correctly only when given squared Euclidean distances, so it receives dist(features)^2 and its heights are squared distances between centroids; the figure plots their square roots, so all four tabs are in the same units. The same dissimilarities give four different trees. Complete linkage fuses the last two clusters at 6.08, average linkage at 3.32, and single linkage at 2.06: a cluster's single linkage to another is never larger than its average or complete linkage.
+:::
+
+## Cluster sizes
+
+|Linkage  |Cluster sizes, K = 4 | Last fusion height|
+|:--------|:--------------------|------------------:|
+|Complete |21, 11, 10, 8        |               6.08|
+|Single   |46, 2, 1, 1          |               2.06|
+|Average  |30, 12, 7, 1         |               3.32|
+|Centroid |30, 12, 7, 1         |               2.79|
+
+::: notes
+Single linkage puts 46 of the 50 states in one cluster. Two clusters fuse when any one pair across them is close, so a cluster grows by adding the state nearest any of its members, one at a time: the long staircase in the Single tab, called chaining. The few states left out, far from all the others, are the last to join. Complete linkage, which needs every pair across two clusters to be close, gives more balanced clusters (21, 11, 10, 8). Average linkage gives 30, 12, 7, 1, with Alaska in a cluster of its own.
+:::
+
+## Inversions
+
+::: {.incremental style="font-size: 0.7em"}
+- Centroid linkage: the centroid of a fused cluster can be closer to a third cluster's centroid than its two parts' centroids were to each other
+- **Inversion**: the next fusion is lower than the one before it, and the dendrogram's bars cross
+- A horizontal cut no longer gives a clustering for every height
+:::
+
+::: notes
+In the Centroid tab, the circled fusions are lower than a fusion made before them: 5 inversions. Fusing C and C' puts the new centroid between the centroids of C and C', and it can be closer to a third cluster's centroid than those two were to each other. The next fusion is then lower than the one before it, and the dendrogram's bars cross. A horizontal cut no longer gives a clustering for every height, which is one reason to prefer another linkage when a dendrogram is the goal. If No inversions is dropped, say: complete, single, and average linkage never invert; the linkage of a fused cluster to any other is at least the smaller of its parts' linkages, which is at least the height just used.
+:::
+
+## No inversions
+
+::: {.incremental style="font-size: 0.7em"}
+- Complete, single, and average linkage never invert
+- The linkage of a fused cluster to any other is at least the smaller of its parts' linkages, which is at least the height just used
+:::
+
+::: notes
+The argument is the chapter's two sentences. If this slide is dropped, say them on Inversions.
+:::
+
+# K-means comparison
+
+::: notes
+Hierarchical clustering against K-means clustering: nesting, agreement at the same K, within-cluster variation, and cost.
+:::
+
+## Nesting
+
+::: {.code-med}
+```r
+# K-means with 3 and 4 clusters, 50 random starts each.
+set.seed(seed)
+km_3 <- kmeans(features, centers = 3, nstart = 50)
+set.seed(seed)
+km_4 <- kmeans(features, centers = 4, nstart = 50)
+
+table(K3 = km_3$cluster, K4 = km_4$cluster)
+```
+
+```
+   K4
+K3   1  2  3  4
+  1  0  0  0 13
+  2 16  0  1  0
+  3  0 13  7  0
+```
+:::
+
+::: notes
+Hierarchical clustering assumes that the clusters are nested: the best four clusters are the best three, with one of them split. Nothing requires this of the data. K-means clustering fits each K separately. Rows are the K-means clusters with K = 3 and columns those with K = 4 (the numbers are labels only). Of the four clusters at K = 4, one draws states from two clusters at K = 3: Arkansas moves to a cluster built mostly from another K = 3 cluster. The K-means clusterings are nearly nested here, but one state breaks the nesting, which K-means does not require and a cut tree cannot produce. The seed is set before each call, as in the previous lecture, because the starts are random. If Agreement is dropped, say: at K = 4 each hierarchical cluster has most of its states in its own K-means cluster; 6 of the 50 states are elsewhere.
+:::
+
+## Agreement
+
+::: {.code-med}
+```r
+# Hierarchical (rows) against K-means (columns) at K = 4.
+agreement <- table(hierarchical = cluster_4, kmeans = km_4$cluster)
+agreement
+```
+
+```
+            kmeans
+hierarchical  1  2  3  4
+           1  0  1  7  0
+           2  0 11  0  0
+           3 16  1  1  3
+           4  0  0  0 10
+```
+:::
+
+::: notes
+At K = 4, the complete-linkage clusters against the K-means clusters. Each hierarchical cluster has most of its states in its own K-means cluster; 6 of the 50 states are elsewhere. If this slide is dropped, say these sentences on Nesting.
+:::
+
+## Within-cluster variation
+
+![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/within-figure-1.png){height=560 fig-align="center"}
+
+::: notes
+K-means clustering minimizes the total within-cluster variation, the sum over the K clusters of W(C_k), defined in the previous lecture; it is twice the within-cluster sum of squares that kmeans() reports as tot.withinss. The figure plots it against K for K-means and for the complete-linkage tree cut into K clusters. At every K from 2 to 8, the cut tree's total within-cluster variation is larger than K-means', by 2% to 10% of K-means' value. The best partition into K clusters has the smallest within-cluster variation of any partition, including every cut of the tree; K-means searches for it and returns a local minimum. The tree minimizes nothing over all partitions: each fusion is the best available at its step, and a fusion is never undone. In exchange, the tree gives every K from one deterministic fit, nested, with no random starts. If Cost is dropped, say: agglomerative clustering starts from all n(n - 1)/2 dissimilarities, 1,225 for the states but 4,999,950,000 for n = 100,000 observations, about 40 GB at 8 bytes each, and the time grows at least as fast; one K-means iteration computes nK distances to the centroids, so K-means scales to far larger n.
+:::
+
+## Cost
+
+::: {.incremental style="font-size: 0.7em"}
+- Agglomerative clustering starts from all $n(n - 1)/2$ dissimilarities: 1,225 for the 50 states; 4,999,950,000 for $n = 100{,}000$, about 40 GB at 8 bytes each
+- One K-means iteration computes $nK$ distances to the centroids: K-means scales to far larger $n$
+:::
+
+::: notes
+The time of agglomerative clustering grows at least as fast as the number of dissimilarities. If this slide is dropped, say these sentences on Within-cluster variation.
+:::
+
+# Reporting
+
+::: notes
+A clustering is interpreted from what its clusters contain, in the units of the data, and reported with the choices made before any fusion.
+:::
+
+## Cluster means
+
+::: {style="font-size: 0.8em"}
+|Cluster | States| Murder| Assault| UrbanPop| Rape|Members                                                                            |
+|:-------|------:|------:|-------:|--------:|----:|:----------------------------------------------------------------------------------|
+|1       |     10|    3.2|    78.7|     49.3| 11.6|IA, ID, ME, MT, ND, NE, NH, SD, VT, WV                                             |
+|2       |     21|    5.9|   134.5|     70.8| 18.6|AR, CT, DE, HI, IN, KS, KY, MA, MN, MO, NJ, OH, OK, OR, PA, RI, UT, VA, WA, WI, WY |
+|3       |     11|   11.1|   264.1|     79.1| 32.6|AZ, CA, CO, FL, IL, MD, MI, NM, NV, NY, TX                                         |
+|4       |      8|   14.1|   252.8|     53.5| 24.5|AK, AL, GA, LA, MS, NC, SC, TN                                                     |
+|All     |     50|    7.8|   170.8|     65.5| 21.2|                                                                                   |
+:::
+
+::: notes
+The table gives the size of each of the four complete-linkage clusters, numbered left to right in the dendrogram as in the figures, and the means of the explanatory variables as recorded, with the means over all 50 states for reference. Cluster 4 has the highest murder rate, 14.1 per 100,000 against 7.8 over all states, and a below-average urban population, 54% against 66%. Cluster 3 is the most urban, 79%, with the highest rape arrest rate, 32.6 against 21.2, and an assault rate close to cluster 4's. Cluster 1 has the lowest rates of all three crimes, among them 79 assault arrests per 100,000 against 171. Cluster 2, the largest, lies between cluster 1 and the overall means on all three crimes.
+:::
+
+## Checklist
+
+::: {.incremental style="font-size: 0.7em"}
+- Observations, explanatory variables, and how the features were made from them (here, standardized)
+- Dissimilarity (Euclidean) and linkage (complete)
+- Dendrogram, with the cut drawn on it
+- Number of clusters and cut height (here $K = 4$, any height from 3.26 to 4.40), and how $K$ was chosen
+- Size of each cluster and its means in the units of the data
+- Whether the clusters hold up under other reasonable choices: another linkage, K-means, or a subset of the observations
+:::
+
+::: notes
+A clustering's result depends on choices made before any fusion, so a report states them along with the result. The last point is the subject of the next lecture.
+:::
+
+## Conclusion
+
+- A dendrogram holds a clustering for every $K$, nested
+- Similarity is read from fusion height, not horizontal closeness
+- Standardize first, or the largest variance dominates
+- Linkage decides the tree: single chains, centroid inverts
+- Versus K-means: nested and greedy, but every $K$ from one fit
+- Report dissimilarity, linkage, cut, sizes, and means in data units
+
+::: notes
+Hierarchical clustering does not ask for the number of clusters. The agglomerative algorithm starts with each observation in its own cluster, repeatedly fuses the two clusters with the smallest linkage, and records each fusion's height; after n - 1 fusions the dendrogram holds a clustering for every K. Cutting the tree at a height gives the clusters below the cut, and cuts at different heights give nested clusterings. Similarity is read from the height at which two observations fuse, not from how close they are drawn. The result depends on two choices. The dissimilarity between observations, usually Euclidean distance on standardized features, decides what alike means: unstandardized, the explanatory variable with the largest variance dominates. The linkage decides how dissimilarities between observations become dissimilarities between clusters: complete linkage gives compact, balanced clusters, single linkage chains, average linkage falls between, and centroid linkage can invert. Against K-means clustering, a cut tree has at least the within-cluster variation of the best partition into the same number of clusters, and in practice usually more than K-means finds, because it is built one greedy fusion at a time and assumes the clusters are nested. It also needs all n(n - 1)/2 dissimilarities. In return it gives every K from one deterministic fit. A clustering is reported with its dissimilarity, linkage, cut, cluster sizes, and cluster means in the units of the data.
+
+The next lecture, clustering in practice, takes up the questions this one left open: how to choose the number of clusters, and how to check that a clustering is stable and agrees with structure known from outside the data.
+:::

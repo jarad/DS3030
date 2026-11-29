@@ -1,0 +1,1601 @@
+# Clustering in Practice
+
+[Slides for this lecture](30-clustering-in-practice_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+library("cluster")
+theme_set(theme_bw())
+
+# Seed: the date this file was created. set.seed(seed) is called before
+# every random draw and every set of random K-means starts.
+seed <- 20261129
+
+# Printed output wraps at 80 characters.
+options(width = 80)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits)
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 0) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# "a", "a and b", "a, b and c".
+and_list <- function(x) {
+  n_x <- length(x)
+  if (n_x == 1) {
+    return(x)
+  }
+  if (n_x == 2) {
+    return(paste(x, collapse = " and "))
+  }
+  paste0(paste(x[-n_x], collapse = ", "), " and ", x[n_x])
+}
+
+# A number in LaTeX scientific notation, for use inside $...$.
+sci <- function(x, digits = 1) {
+  e <- floor(log10(abs(x)))
+  mantissa <- formatC(x / 10^e, format = "f", digits = digits)
+  sprintf("%s \\times 10^{%d}", mantissa, e)
+}
+
+# Strings in double quotation marks, for prose.
+quoted <- function(x) {
+  paste0("\u201c", x, "\u201d")
+}
+
+# A name set as code in prose.
+code <- function(x) {
+  paste0("`", x, "`")
+}
+
+# Okabe-Ito colors and distinct shapes, one per species and per cluster.
+species_colors <- c(bobcat = "#E69F00",
+                    coyote = "#0072B2",
+                    gray_fox = "#009E73")
+species_shapes <- c(bobcat = 16, coyote = 17, gray_fox = 15)
+cluster_colors <- c("#E69F00", "#0072B2", "#009E73", "#CC79A7")
+cluster_shapes <- c(16, 17, 15, 18)
+
+# Violins with lines at the quartiles and the median.
+violin <- geom_violin(fill = "grey90",
+                      scale = "width",
+                      quantiles = c(0.25, 0.5, 0.75),
+                      quantile.linetype = "solid")
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **identify** the decisions every clustering requires (features and their
+scaling, dissimilarity, algorithm, number of clusters $K$), and **compute**
+the adjusted Rand index from its formula to **measure** how much a partition
+changes when one decision changes,
+- **explain** why the within-cluster sum of squares cannot choose $K$ by
+itself,
+**compute** the silhouette width $s_i$ of an observation from its
+dissimilarities, and **use** the average silhouette width to compare values
+of $K$,
+- **assess** the stability of a clustering by reclustering subsamples and
+comparing each with the original clustering by the adjusted Rand index,
+- **distinguish** internal from external validation, and **explain**, from a
+clustering of data whose features have been permuted, why a clustering
+algorithm returns clusters whether or not the data contain any,
+- **compare** a clustering on the first $M$ principal component scores with
+one on the standardized features, and a clustering with a classifier fit to
+the same data with labels, and
+- **report** a clustering responsibly: its features, scaling, dissimilarity,
+algorithm, $K$ and how it was chosen, its stability and what was and was
+not validated.
+:::
+
+This is the last of three lectures on clustering. K-means and hierarchical
+clustering each return a partition of the observations once the analyst has
+made a handful of choices. This lecture is about those choices: how much the
+answer depends on them, how to choose the number of clusters, how to check
+whether the clusters are stable and real and how to report the result. The
+reading is ISLR2 Section 12.4.3 and the clustering part of the Chapter 12
+lab.
+
+As in the earlier clustering lectures, there is no response, so there is no
+training or test split and no test error. $K$ is the number of clusters
+$C_1, \ldots, C_K$, the sets of observation indices that partition
+$\{1, \ldots, n\}$; it is also the number of classes in the discriminant
+analysis lectures and the number of neighbors in KNN, and here it is only
+the number of clusters.
+
+## Scat measurements
+
+### Data
+
+**Question.** Wildlife biologists collect scats (samples of animal feces)
+on trails to study carnivores without catching them. Do the measurements of
+the scats fall into groups, and are the groups the species that left them?
+
+**Data.** `modeldata::scat` records `r nrow(modeldata::scat)` scats
+collected in coastal California (Reid, 2015, *Wildlife Biology*). The
+species of each scat, bobcat, coyote or gray fox, was identified by DNA.
+Besides the date, the site and a few yes-or-no descriptions, each scat has
+these numeric explanatory variables:
+
+- `Length`, `Diameter`, `Taper`, `TI` and `Mass`, morphometric measurements
+of the scat,
+- `d13C`, `d15N` and `CN`, the carbon and nitrogen isotope ratios and the
+carbon-to-nitrogen ratio, and
+- `Age` and `Number`, which are integer-valued.
+
+The observations are **scats**.
+
+### Missing values
+
+The count of missing values of each continuous explanatory variable, for
+those with any:
+
+```{r scat-missing}
+# Missing values of each continuous explanatory variable.
+numeric_vars <- c("Length", "Diameter", "Taper", "TI", "Mass",
+                  "d13C", "d15N", "CN")
+missing <- colSums(is.na(modeldata::scat[numeric_vars]))
+missing[missing > 0]
+
+# The six measurements used.
+measurements <- c("Length", "Diameter", "Mass", "d13C", "d15N", "CN")
+```
+
+`Taper` and `TI` are missing for `r missing[["Taper"]]` scats each, so they
+are left out rather than lose that many scats. `Age` and `Number` are
+integer-valued rather than continuous measurements and are also left out.
+That leaves six measurements, `r and_list(code(measurements))`, and the
+chunk that follows keeps the scats with all six recorded and counts them by
+species.
+
+```{r scat-data}
+# The scats with all six measurements recorded.
+complete <- complete.cases(modeldata::scat[measurements])
+scat <- modeldata::scat[complete, c("Species", measurements)]
+count(scat, Species)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r scat-dropped}
+#| output: false
+# The scats dropped, and their number.
+dropped <- modeldata::scat[!complete, c("Species", measurements)]
+n <- nrow(scat)
+n_dropped <- nrow(dropped)
+
+# Species counts before and after, and the CN ratio of the gray fox scats
+# kept and dropped.
+species_all <- table(modeldata::scat$Species)
+species_kept <- table(scat$Species)
+species_dropped <- table(dropped$Species)
+fox_cn_dropped <- median(dropped$CN[dropped$Species == "gray_fox"],
+                         na.rm = TRUE)
+fox_cn_kept <- median(scat$CN[scat$Species == "gray_fox"])
+fox_dropped <- dropped[dropped$Species == "gray_fox", ]
+fox_no_diameter <- sum(is.na(fox_dropped$Diameter))
+fox_cn_recorded <- sum(!is.na(fox_dropped$CN))
+stopifnot(missing[["Taper"]] == max(missing),
+          names(which.max(species_dropped)) == "gray_fox")
+```
+:::
+
+`r n_dropped` scats lack at least one of the six. This lecture uses the
+**complete cases**, the $n = `r n`$ scats with all six recorded, because
+K-means and the dissimilarities of hierarchical clustering need every
+feature of every observation. Dropping is not neutral here: the dropped
+scats are `r species_dropped[["gray_fox"]]` gray foxes,
+`r species_dropped[["bobcat"]]` bobcat and `r species_dropped[["coyote"]]`
+coyote, so the gray foxes fall from `r species_all[["gray_fox"]]` to
+`r species_kept[["gray_fox"]]`. `r fox_no_diameter` of the
+`r nrow(fox_dropped)` dropped gray foxes are missing `Diameter`, and the
+`r fox_cn_recorded` with `CN` recorded have a median `CN` of
+`r fmt(fox_cn_dropped, 1)` against
+`r fmt(fox_cn_kept, 1)` for the gray foxes kept, so the complete cases
+under-represent the gray foxes with the highest carbon-to-nitrogen ratios.
+A report of the clustering must say so.
+
+### Features
+
+`Mass` is positive and its largest value is
+`r fmt(max(scat$Mass) / min(scat$Mass), 0)` times its smallest, so it
+enters as its base-10 logarithm; the other five enter as recorded. Each is
+then standardized,
+
+$$x_{ij} = \frac{v_{ij} - \bar v_j}{\text{sd}_j},$$
+
+where
+
+- $v_{ij}$ is explanatory variable $j = 1, \ldots, p$ of scat
+$i = 1, \ldots, n$ (with $\log_{10}$ `Mass` in place of `Mass`), so
+$p = `r length(measurements)`$,
+- $\bar v_j$ and $\text{sd}_j$ are its mean and standard deviation over the
+$n$
+scats (divisor $n - 1$, as `scale()` computes; the divisor multiplies every
+feature by the same constant and changes no clustering), and
+- $x_{ij}$ is feature $j$ of scat $i$, and
+$x_i = (x_{i1}, \ldots, x_{ip})^\top$ its feature vector.
+
+```{r scat-features}
+# Features: log10 mass, then every measurement standardized.
+scat_log <- mutate(scat, Mass = log10(Mass))
+X <- scale(scat_log[measurements])
+```
+
+### Species
+
+The figure plots the scats' first two principal component scores
+(standardized features, as in the [Principal
+Components](../06-regularization/40-principal-components.qmd) lecture), and,
+on the second tab, the two isotope ratios, colored by species.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r species-plot}
+#| output: false
+# Principal components of the features, each loading vector signed so its
+# largest loading in absolute value is positive.
+pca <- prcomp(X)
+largest_sign <- function(phi) {
+  sign(phi[which.max(abs(phi))])
+}
+flip <- apply(pca$rotation, 2, largest_sign)
+Phi <- sweep(pca$rotation, 2, flip, "*")
+Z <- sweep(pca$x, 2, flip, "*")
+pve <- pca$sdev^2 / sum(pca$sdev^2)
+
+# Scores, measurements and species of each scat, for plotting.
+scores <- tibble(z1 = Z[, 1],
+                 z2 = Z[, 2],
+                 d13C = scat$d13C,
+                 d15N = scat$d15N,
+                 Species = scat$Species)
+
+# The principal component plane, shared by every figure of the scats'
+# scores: axes every 2, minor lines midway.
+stopifnot(between(range(Z[, 1]), -5, 4.3),
+          between(range(Z[, 2]), -2.3, 4.3))
+pc_x <- scale_x_continuous(breaks = seq(-4, 4, by = 2),
+                           minor_breaks = seq(-5, 3, by = 2))
+pc_y <- scale_y_continuous(breaks = seq(-2, 4, by = 2),
+                           minor_breaks = seq(-1, 3, by = 2))
+pc_coord <- coord_fixed(xlim = c(-5, 4.3), ylim = c(-2.3, 4.3),
+                        expand = FALSE)
+pc_labels <- labs(x = paste0("First principal component score (PVE ",
+                             pct(pve[1]), ")"),
+                  y = paste0("Second score (PVE ", pct(pve[2]), ")"),
+                  title = paste(n, "scats"))
+inside_legend <- theme(legend.position = "inside",
+                       legend.position.inside = c(0.02, 0.02),
+                       legend.justification = c(0, 0))
+
+species_pc_plot <- ggplot(scores,
+                          aes(x = z1, y = z2,
+                              color = Species, shape = Species)) +
+  geom_point(size = 2, alpha = 0.8) +
+  scale_color_manual(values = species_colors) +
+  scale_shape_manual(values = species_shapes) +
+  pc_x +
+  pc_y +
+  pc_coord +
+  pc_labels +
+  inside_legend
+
+# The isotope ratios, axes every 2 and every 5.
+stopifnot(between(range(scat$d13C), -30, -18),
+          between(range(scat$d15N), 0, 20))
+iso_x <- scale_x_continuous(breaks = seq(-30, -18, by = 2),
+                            minor_breaks = seq(-29, -19, by = 2))
+iso_y <- scale_y_continuous(breaks = seq(0, 20, by = 5),
+                            minor_breaks = seq(2.5, 17.5, by = 5))
+iso_coord <- coord_cartesian(xlim = c(-30, -18), ylim = c(0, 20),
+                             expand = FALSE)
+species_iso_plot <- ggplot(scores,
+                           aes(x = d13C, y = d15N,
+                               color = Species, shape = Species)) +
+  geom_point(size = 2, alpha = 0.8) +
+  scale_color_manual(values = species_colors) +
+  scale_shape_manual(values = species_shapes) +
+  iso_x +
+  iso_y +
+  iso_coord +
+  labs(x = "Carbon isotope ratio d13C",
+       y = "Nitrogen isotope ratio d15N",
+       title = paste(n, "scats")) +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.02, 0.98),
+        legend.justification = c(0, 1))
+
+# Loadings quoted in the text.
+top_pc1 <- names(sort(abs(Phi[, 1]), decreasing = TRUE))[1:3]
+top_pc2 <- names(sort(abs(Phi[, 2]), decreasing = TRUE))[1:2]
+
+# Scats above both isotope cutoffs, an illustrative description.
+cut_d13C <- -24
+cut_d15N <- 10
+high_iso <- scat$d13C > cut_d13C & scat$d15N > cut_d15N
+n_high_coyote <- sum(high_iso & scat$Species == "coyote")
+n_high <- sum(high_iso)
+```
+:::
+
+::: {.panel-tabset}
+#### Principal components
+```{r species-pc-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+species_pc_plot
+```
+
+#### Isotope ratios
+```{r species-iso-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+species_iso_plot
+```
+:::
+
+The first principal component is mostly `r and_list(code(top_pc1))`, the
+second mostly `r and_list(code(top_pc2))`. The gray foxes sit mostly on the
+left of the plane, the bobcats in the middle and lower right and the
+coyotes across the whole plane; the three overlap in the middle. The clearest
+group in either picture is not a species but a group of coyote scats with
+high `d13C` or high `d15N`, in the upper right of both tabs. As a rough
+description, `r n_high` scats have `d13C` above $`r cut_d13C`$ and `d15N`
+above `r cut_d15N`, `r if (n_high_coyote == n_high) "all" else n_high_coyote`
+of them coyotes; the clusters below that capture this group are larger
+than that rectangle.
+
+From here on the species is hidden from every clustering. It returns only
+to judge the clusterings afterward, a check that is possible because these
+scats were identified by DNA; in most uses of clustering no such labels
+exist.
+
+## Researcher decisions
+
+### Four decisions
+
+A clustering is the output of a pipeline, and each step is a choice the
+data do not make:
+
+1. **Features and their scaling**: which explanatory variables enter, how
+they are transformed, and whether they are standardized.
+2. **Dissimilarity** $d(x_i, x_{i'})$ between observations: Euclidean
+distance, or another, such as the correlation-based dissimilarity
+$1 - r(x_i, x_{i'})$, with $r(x_i, x_{i'})$ the correlation between the
+feature vectors $x_i$ and $x_{i'}$ across the $p$ features, as in the
+[Hierarchical Clustering](20-hierarchical-clustering.qmd) lecture. It suits
+features on a common scale; here it correlates six measurements of
+different kinds, so it serves only to show the effect of the decision.
+3. **Algorithm**: K-means, or hierarchical clustering with a linkage
+$d(C, C')$ (complete, average, single).
+4. **Number of clusters** $K$, or where the dendrogram is cut.
+
+Choices like these, made by the analyst and able to change the result, are
+called **researcher degrees of freedom**. With no response there is no test
+error to settle them.
+
+The **reference clustering** of this lecture is K-means on the six
+standardized features with $K = 3$, chosen because the data contain three
+species. That is outside knowledge, which a report must state (see the
+checklist below), and it makes the reference clustering less than neutral
+when it is compared with the species in the Validation section.
+
+```{r reference-fit}
+# K-means with K = 3 and 25 random starts.
+set.seed(seed)
+km <- kmeans(X, centers = 3, nstart = 25)
+km$size
+```
+
+### Partitions
+
+The tabs draw the reference clustering on the principal component plane of
+the previous figure, then the clusterings obtained by changing one decision
+at a time. In each tab the clusters are numbered in increasing order of
+their mean first principal component score.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r decisions}
+#| output: false
+# Number clusters in increasing order of their mean first score, so that
+# similar clusters get the same color in every tab.
+relabel <- function(cluster) {
+  order_means <- rank(tapply(Z[, 1], cluster, mean))
+  order_means[as.character(cluster)]
+}
+
+# K-means with 25 random starts on a feature matrix.
+kmeans_cluster <- function(features, K) {
+  set.seed(seed)
+  fit <- kmeans(features, centers = K, nstart = 25)
+  relabel(fit$cluster)
+}
+
+# Hierarchical clustering cut at K clusters.
+hclust_cluster <- function(D, K, linkage) {
+  tree <- hclust(D, method = linkage)
+  relabel(cutree(tree, k = K))
+}
+
+# Correlation-based dissimilarity between observations.
+cor_dist <- as.dist(1 - cor(t(X)))
+
+# Feature sets, and the two raw measurements with the largest standard
+# deviations.
+size_vars <- c("Length", "Diameter", "Mass")
+raw <- as.matrix(scat[measurements])
+raw_sd <- apply(raw, 2, sd)
+top_raw <- names(sort(raw_sd, decreasing = TRUE))[1:2]
+
+# One row per clustering: the decision changed and the choice made.
+decisions <- tribble(
+  ~decision, ~choice, ~tab,
+  "None (reference)", "K-means, standardized, Euclidean, K = 3",
+  "Reference",
+  "Features", "Raw units, no log, not standardized", "Raw units",
+  "Features", "Standardized, Mass not logged", NA,
+  "Features", "Size measurements only", "Size only",
+  "Algorithm", "Complete linkage", "Complete linkage",
+  "Algorithm", "Average linkage", "Average linkage",
+  "Algorithm", "Single linkage", NA,
+  "Dissimilarity", "Complete linkage, correlation-based", NA,
+  "Number of clusters", "K = 2", "K = 2",
+  "Number of clusters", "K = 4", "K = 4"
+)
+D_std <- dist(X)
+partitions <- list(
+  kmeans_cluster(X, 3),
+  kmeans_cluster(raw, 3),
+  kmeans_cluster(scale(raw), 3),
+  kmeans_cluster(X[, size_vars], 3),
+  hclust_cluster(D_std, 3, "complete"),
+  hclust_cluster(D_std, 3, "average"),
+  hclust_cluster(D_std, 3, "single"),
+  hclust_cluster(cor_dist, 3, "complete"),
+  kmeans_cluster(X, 2),
+  kmeans_cluster(X, 4)
+)
+
+# Scores colored and shaped by cluster, for one clustering.
+partition_plot <- function(cluster) {
+  d <- mutate(scores, Cluster = factor(cluster))
+  ggplot(d, aes(x = z1, y = z2, color = Cluster, shape = Cluster)) +
+    geom_point(size = 2, alpha = 0.8) +
+    scale_color_manual(values = cluster_colors, drop = FALSE) +
+    scale_shape_manual(values = cluster_shapes, drop = FALSE) +
+    pc_x +
+    pc_y +
+    pc_coord +
+    pc_labels +
+    inside_legend
+}
+tab_rows <- which(!is.na(decisions$tab))
+partition_plots <- map(partitions[tab_rows], partition_plot)
+names(partition_plots) <- decisions$tab[tab_rows]
+```
+:::
+
+::: {.panel-tabset}
+#### Reference
+```{r partition-reference-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["Reference"]]
+```
+
+#### Raw units
+```{r partition-raw-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["Raw units"]]
+```
+
+#### Size only
+```{r partition-size-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["Size only"]]
+```
+
+#### Complete linkage
+```{r partition-complete-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["Complete linkage"]]
+```
+
+#### Average linkage
+```{r partition-average-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["Average linkage"]]
+```
+
+#### K = 2
+```{r partition-k2-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["K = 2"]]
+```
+
+#### K = 4
+```{r partition-k4-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["K = 4"]]
+```
+:::
+
+::: {.callout-note collapse="true"}
+### Code
+```{r decision-sizes}
+#| output: false
+# Cluster sizes of each clustering, largest first.
+sizes <- map_chr(partitions, function(cl) {
+  paste(sort(table(cl), decreasing = TRUE), collapse = ", ")
+})
+size_of <- function(choice) {
+  sizes[decisions$choice == choice]
+}
+
+# Species in the upper-right cluster of the reference clustering (cluster
+# 3) and of the K = 2 clustering (cluster 2).
+upper_ref <- table(scat$Species[partitions[[1]] == 3])
+upper_k2 <- table(scat$Species[partitions[[9]] == 2])
+stopifnot(upper_ref[["coyote"]] == sum(upper_ref),
+          upper_k2[["coyote"]] == sum(upper_k2))
+```
+:::
+
+The reference clustering, with sizes `r size_of(decisions$choice[1])`, puts
+cluster 1 on the left of the plane, cluster 2 in the lower right and
+cluster 3 in the upper right: `r sum(upper_ref)` scats, all coyotes, with
+high `d13C` or high `d15N`. This lecture calls the upper-right cluster of
+coyote scats, in whichever clustering finds it, the **high-isotope coyote
+cluster**. In raw units
+the partition is driven by the measurements with the largest standard
+deviations, `r and_list(code(top_raw))` (`r and_list(fmt(raw_sd[top_raw], 1))`
+in their own units), and size alone gives different groups again. Average
+linkage puts almost every scat in one cluster (sizes
+`r size_of("Average linkage")`), leaving the outlying scats as clusters of
+their own. With $K = 2$, one cluster is the high-isotope coyote cluster,
+now `r sum(upper_k2)` scats.
+
+### Adjusted Rand index
+
+Whether two partitions of the same $n$ observations agree cannot be judged
+by matching cluster numbers: the numbers are arbitrary labels, and two
+partitions can have different $K$. Instead, compare them on **pairs** of
+observations. Write the two partitions as $C_1, \ldots, C_K$ and
+$C'_1, \ldots, C'_{K'}$, and let
+
+- $n_{kl} = |C_k \cap C'_l|$, the number of observations in cluster $k$ of
+the first partition and cluster $l$ of the second,
+- $n_{k\cdot} = \sum_l n_{kl} = |C_k|$ and
+$n_{\cdot l} = \sum_k n_{kl} = |C'_l|$,
+the row and column totals of the $K \times K'$ table of the $n_{kl}$.
+
+Of the $\binom{n}{2}$ pairs of observations, $\sum_{k,l}\binom{n_{kl}}{2}$
+are in the same cluster in both partitions, $\sum_k\binom{n_{k\cdot}}{2}$ in
+the same cluster in the first, and $\sum_l\binom{n_{\cdot l}}{2}$ in the
+same cluster in the second.
+
+Suppose the second partition were assigned at random, with its cluster
+sizes fixed. A given pair is then in the same cluster of the second
+partition with probability $\sum_l\binom{n_{\cdot l}}{2}/\binom{n}{2}$,
+whatever the first partition does with it, so the expected number of pairs
+together in both is
+
+$$E_{\text{pairs}} = \frac{\sum_k\binom{n_{k\cdot}}{2}\sum_l\binom{n_{\cdot l}}{2}}{\binom{n}{2}}.$$
+
+The **adjusted Rand index** compares the observed count with this chance
+count, on a scale on which identical partitions score 1:
+
+$$\text{ARI} = \frac{\sum_{k,l}\binom{n_{kl}}{2} - E_{\text{pairs}}}{\frac{1}{2}\left[\sum_k\binom{n_{k\cdot}}{2} + \sum_l\binom{n_{\cdot l}}{2}\right] - E_{\text{pairs}}}.$$
+
+The first term of the denominator is the average of the two counts of pairs
+together, which is the value of $\sum_{k,l}\binom{n_{kl}}{2}$ when the two
+partitions are identical. (The count of pairs together in both can be at
+most the smaller of the two counts; the average is the conventional
+normalization.) The ARI is therefore 1 when the partitions are the same up
+to the cluster numbers, near 0 when they agree no more than chance, and
+can be negative. (The unadjusted **Rand index**, the proportion of pairs on
+which the partitions agree, together in both or apart in both, is not near 0
+for unrelated partitions, which is why the adjusted version is used.) Base R
+computes it in a few lines.
+
+```{r ari}
+# Adjusted Rand index of two partitions of the same observations.
+ari <- function(cluster_1, cluster_2) {
+  counts <- table(cluster_1, cluster_2)
+  together_both <- sum(choose(counts, 2))
+  together_1 <- sum(choose(rowSums(counts), 2))
+  together_2 <- sum(choose(colSums(counts), 2))
+  expected <- together_1 * together_2 / choose(sum(counts), 2)
+  maximum <- (together_1 + together_2) / 2
+  (together_both - expected) / (maximum - expected)
+}
+```
+
+Two checks. Relabeling a partition changes nothing; and for the
+four observations $(1, 1, 2, 2)$ against $(1, 1, 1, 2)$, one pair is
+together in both, the first partition has 2 pairs together and the second
+3, so $E_{\text{pairs}} = 2 \times 3/6 = 1$ and the ARI is
+$(1 - 1)/(2.5 - 1) = 0$, although the Rand index is $3/6$.
+
+```{r ari-check}
+ari(c(1, 1, 2, 2, 3, 3), c(3, 3, 1, 1, 2, 2))
+ari(c(1, 1, 2, 2), c(1, 1, 1, 2))
+```
+
+### Agreement table
+
+::: {.callout-note collapse="true"}
+### Code
+```{r decision-table}
+#| output: false
+# ARI of each clustering with the reference clustering.
+ari_reference <- map_dbl(partitions, ari, cluster_2 = partitions[[1]])
+decision_tibble <- tibble(Decision = decisions$decision,
+                          Choice = decisions$choice,
+                          `Cluster sizes` = sizes,
+                          `ARI with reference` = fmt(ari_reference))
+decision_table <- knitr::kable(decision_tibble, align = "llrr")
+
+# The clusterings least and most like the reference (ties at two
+# decimals included).
+others <- ari_reference[-1]
+names(others) <- decisions$choice[-1]
+others_rounded <- round(others, 2)
+others_min <- names(others)[others_rounded == min(others_rounded)]
+others_max <- names(others)[others_rounded == max(others_rounded)]
+```
+:::
+
+```{r decision-table-show}
+#| echo: false
+decision_table
+```
+
+The ARI with the reference ranges from `r fmt(min(others))`
+(`r and_list(quoted(others_min))`) to `r fmt(max(others))`
+(`r and_list(quoted(others_max))`). No row is correct and
+the others wrong: each answers a slightly different question about the
+same scats.
+
+## Number of clusters
+
+### Within-cluster variation
+
+The figure plots the within-cluster sum of squares of the K-means
+clustering of the scats for $K = 1, \ldots, 10$,
+
+$$\text{WSS} = \frac{1}{2}\sum_{k=1}^K W(C_k) = \sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2,$$
+
+as in the [K-Means Clustering](10-k-means-clustering.qmd) lecture, where
+$W(C_k)$ is the within-cluster variation of cluster $k$ and
+$\bar x_{C_k}$ its centroid. `kmeans()` reports WSS as `tot.withinss`.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r k-sweep}
+#| output: false
+# K-means for K = 1, ..., 10: within-cluster sum of squares and, for
+# K >= 2, the average silhouette width.
+K_values <- 1:10
+D_scat <- dist(X)
+sweep_K <- function(features, D) {
+  fits <- map(K_values, function(K) {
+    set.seed(seed)
+    kmeans(features, centers = K, nstart = 25)
+  })
+  wss <- map_dbl(fits, function(fit) {
+    fit$tot.withinss
+  })
+  avg_sil <- map_dbl(fits, function(fit) {
+    if (length(fit$size) == 1) {
+      return(NA)
+    }
+    mean(silhouette(fit$cluster, D)[, "sil_width"])
+  })
+  tibble(K = K_values, wss = wss, avg_sil = avg_sil,
+         cluster = map(fits, "cluster"))
+}
+k_scat <- sweep_K(X, D_scat)
+
+# Axis for K, shared by the figures against K.
+k_axis <- scale_x_continuous(breaks = seq(2, 10, by = 2),
+                             minor_breaks = seq(1, 9, by = 2))
+
+# Within-cluster sum of squares against K.
+stopifnot(max(k_scat$wss) <= 600)
+elbow_plot <- ggplot(k_scat, aes(x = K, y = wss)) +
+  geom_line() +
+  geom_point(size = 2) +
+  k_axis +
+  scale_y_continuous(breaks = seq(0, 600, by = 100),
+                     minor_breaks = seq(50, 550, by = 100)) +
+  coord_cartesian(xlim = c(1, 10), ylim = c(0, 600)) +
+  labs(x = "Number of clusters K",
+       y = "Within-cluster sum of squares (WSS)",
+       title = paste(n, "scats, K-means"))
+
+# Proportional drop from each K to the next.
+drops <- 1 - k_scat$wss[-1] / k_scat$wss[-length(K_values)]
+```
+:::
+
+```{r elbow-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+elbow_plot
+```
+
+The curve falls at every step, by `r pct(drops[1])` from $K = 1$ to
+$K = 2$, `r pct(drops[2])` from 2 to 3 and `r pct(drops[3])` from 3 to 4,
+then by smaller proportions, down to `r pct(drops[length(drops)])` from 9
+to 10. It bends gradually, with no sharp elbow.
+
+WSS cannot choose $K$ by itself, because its minimum never increases with
+$K$. Given the best partition into $K$ clusters, split one cluster with at
+least two distinct points into two. Each part's sum of squared distances to
+its own mean is at most its sum of squared distances to the old centroid,
+because a mean minimizes the sum of squared distances, so $K + 1$ clusters
+can always do at least as well, and $K = n$, each observation alone, gives
+0. K-means finds a local minimum, so a computed curve can rise slightly,
+but the criterion it estimates does not. An
+**elbow**, a $K$ after which the curve flattens, is a judgment read from a
+picture, as the scree plot's elbow was in the principal components lecture.
+
+### Silhouette
+
+A criterion that can choose $K$ must penalize clusters that are close to
+each other, not only reward clusters that are tight. For observation $i$ in
+cluster $C_k$, let
+
+$$a_i = \frac{1}{|C_k| - 1}\sum_{i' \in C_k,\, i' \ne i} d(x_i, x_{i'}), \qquad b_i = \min_{l \ne k}\frac{1}{|C_l|}\sum_{i' \in C_l} d(x_i, x_{i'}),$$
+
+$$s_i = \frac{b_i - a_i}{\max(a_i, b_i)},$$
+
+where
+
+- $d(x_i, x_{i'})$ is the dissimilarity, here Euclidean distance between
+standardized features,
+- $a_i$ is the mean dissimilarity from $i$ to the other observations of its
+own cluster,
+- $b_i$ is the mean dissimilarity from $i$ to the observations of the
+nearest other cluster, the smallest such mean over the other clusters, and
+- $s_i$ is the **silhouette width** of observation $i$, with $s_i = 0$ by
+convention when $i$ is alone in its cluster.
+
+$s_i$ lies between $-1$ and 1. Near 1, $i$ is much closer to its own
+cluster than to any other; near 0, it sits between two clusters; negative,
+it is closer on average to another cluster than to its own. The **average
+silhouette width** $\bar s = \frac{1}{n}\sum_i s_i$ summarizes a whole
+clustering, and the $K$ with the largest $\bar s$ is a candidate choice.
+
+The silhouette width of scat $i$ under the reference clustering, from the
+definition:
+
+```{r silhouette-scratch}
+# Silhouette width of observation i, from the matrix of dissimilarities.
+D <- as.matrix(dist(X))
+silhouette_i <- function(i, cluster) {
+  others <- setdiff(seq_along(cluster), i)
+  means <- tapply(D[i, others], cluster[others], mean)
+  a <- means[[as.character(cluster[i])]]
+  b <- min(means[names(means) != as.character(cluster[i])])
+  (b - a) / max(a, b)
+}
+sapply(1:5, silhouette_i, cluster = km$cluster)
+```
+
+`cluster::silhouette()` gives the same values in its `sil_width` column.
+
+```{r silhouette-package}
+sil <- silhouette(km$cluster, dist(X))
+sil[1:5, "sil_width"]
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r silhouette-plot}
+#| output: false
+# Silhouette widths of the reference clustering, sorted within cluster.
+sil_data <- tibble(Cluster = factor(relabel(km$cluster)),
+                   s = sil[, "sil_width"]) |>
+  arrange(Cluster, desc(s)) |>
+  mutate(position = row_number(),
+         Cluster = paste("Cluster", Cluster))
+sil_means <- sil_data |>
+  group_by(Cluster) |>
+  summarize(s = mean(s))
+avg_sil_ref <- mean(sil_data$s)
+n_negative <- sum(sil_data$s < 0)
+
+stopifnot(between(range(sil_data$s), -0.2, 0.6))
+silhouette_plot <- ggplot(sil_data,
+                          aes(x = s, y = position, fill = Cluster)) +
+  geom_col(orientation = "y", width = 1) +
+  geom_vline(xintercept = avg_sil_ref, linetype = "dashed") +
+  scale_fill_manual(values = unname(cluster_colors)) +
+  scale_x_continuous(breaks = seq(-0.2, 0.6, by = 0.2),
+                     minor_breaks = seq(-0.1, 0.5, by = 0.2)) +
+  scale_y_reverse(breaks = NULL) +
+  facet_grid(Cluster ~ ., scales = "free_y", space = "free_y",
+             switch = "y") +
+  coord_cartesian(xlim = c(-0.2, 0.6)) +
+  labs(x = expression("Silhouette width " * s[i]),
+       y = NULL,
+       title = paste(n, "scats, reference clustering"),
+       caption = "Dashed line: average silhouette width.") +
+  theme(legend.position = "none",
+        strip.placement = "outside",
+        strip.text.y.left = element_text(angle = 0))
+```
+:::
+
+The figure draws $s_i$ for every scat under the reference clustering, one
+bar per scat, sorted within each cluster.
+
+```{r silhouette-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+silhouette_plot
+```
+
+The average silhouette width is `r fmt(avg_sil_ref)`, and
+`r n_negative` of the `r n` scats have $s_i < 0$, closer on average to
+another cluster than to their own. The mean width is largest in
+`r tolower(sil_means$Cluster[which.max(sil_means$s)])`,
+`r fmt(max(sil_means$s))`, and smallest in
+`r tolower(sil_means$Cluster[which.min(sil_means$s)])`,
+`r fmt(min(sil_means$s))`. No width exceeds `r fmt(max(sil_data$s))`, far
+from the values near 1 of observations deep inside well-separated clusters.
+
+### Average silhouette width
+
+The figure plots the average silhouette width of the K-means clustering for
+$K = 2, \ldots, 10$.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r avg-sil-plot}
+#| output: false
+k_best <- k_scat$K[which.max(k_scat$avg_sil)]
+k_second <- k_scat$K[order(k_scat$avg_sil, decreasing = TRUE)[2]]
+avg_sil_of <- function(K) {
+  k_scat$avg_sil[k_scat$K == K]
+}
+stopifnot(max(k_scat$avg_sil, na.rm = TRUE) <= 0.5,
+          between(max(k_scat$avg_sil, na.rm = TRUE), 0.26, 0.5),
+          sort(k_scat$avg_sil, decreasing = TRUE)[2] <= 0.25)
+avg_sil_plot <- k_scat |>
+  filter(K >= 2) |>
+  ggplot(aes(x = K, y = avg_sil)) +
+  geom_line() +
+  geom_point(size = 2) +
+  k_axis +
+  scale_y_continuous(breaks = seq(0, 0.5, by = 0.1),
+                     minor_breaks = seq(0.05, 0.45, by = 0.1)) +
+  coord_cartesian(xlim = c(1, 10), ylim = c(0, 0.5)) +
+  labs(x = "Number of clusters K",
+       y = "Average silhouette width",
+       title = paste(n, "scats, K-means"))
+
+# The K = 2 clustering against the species.
+k2_cluster <- relabel(k_scat$cluster[[2]])
+k2_table <- table(Cluster = k2_cluster, Species = scat$Species)
+small_k2 <- which.min(rowSums(k2_table))
+k2_small_coyote <- k2_table[small_k2, "coyote"]
+k2_small_size <- sum(k2_table[small_k2, ])
+```
+:::
+
+```{r avg-sil-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+avg_sil_plot
+```
+
+The average silhouette width is largest at $K = `r k_best`$,
+`r fmt(avg_sil_of(k_best))`, and next at $K = `r k_second`$,
+`r fmt(avg_sil_of(k_second))`; at $K = 3$ it is
+`r fmt(avg_sil_of(3))`. All are low. The rule of thumb of Kaufman and
+Rousseeuw (1990), for the silhouette of Rousseeuw (1987), reads an average
+width of 0.25 or less as no substantial structure and 0.26 to 0.50 as weak
+structure that could be artificial: $K = `r k_best`$ falls in the weak
+band, and every other $K$ in the band of no substantial structure.
+
+The silhouette's choice, $K = `r k_best`$, against the species:
+
+```{r k2-species}
+k2_table
+```
+
+Its smaller cluster is the high-isotope coyote cluster, `r k2_small_size`
+scats, `r if (k2_small_coyote == k2_small_size) "all" else k2_small_coyote`
+of them coyotes. The criterion found the
+clearest group in the scatterplots, a group within one species, and nothing
+that separates bobcats from gray foxes.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+- **Gap statistic.** It compares $\log\text{WSS}$ at each $K$ with its
+average over clusterings of reference data drawn with no cluster structure
+(for example, uniformly over the range of the features), and chooses the
+smallest $K$ at which the gap between them stops growing by more than its
+simulation error. `cluster::clusGap()` computes it. It formalizes the
+comparison with permuted data made in the Validation section below.
+- **Other indices.** Dozens of other internal criteria for $K$ exist
+(Calinski-Harabasz, Davies-Bouldin and more); they often disagree with one
+another.
+:::
+
+## Stability
+
+### Subsamples
+
+A clustering describes these $n$ scats. If the same groups exist in the
+population the scats came from, a clustering of a somewhat different sample
+should find them again. The data provide such samples, with these settings:
+
+```{r stability-settings}
+# Number of subsamples, and the fraction of the scats in each.
+B <- 100
+frac_sub <- 0.8
+size_sub <- round(frac_sub * n)
+```
+
+The procedure:
+
+1. draw a **subsample** of `r pct(frac_sub)` of the observations, without
+replacement (80% is a convention, not a derived value),
+2. recluster the subsample with the same features, algorithm and $K$, and
+3. compare the subsample's clustering with the original clustering of the
+same observations by the adjusted Rand index.
+
+Repeating this $B$ times gives $B$ values of the ARI; the more of them near
+1, the more **stable** the clustering. Here $B$ is the number of
+subsamples; in earlier lectures it was the number of bootstrap samples and
+of trees. Bootstrap samples are a common alternative, but a bootstrap
+sample repeats observations: a copy is at dissimilarity 0 from its original
+(hierarchical clustering fuses them first) and K-means counts it twice,
+which makes the clusters look tighter. Subsampling without replacement
+avoids this, at the price of clustering fewer observations. The features
+are standardized once, on all $n$ scats, and reused in every subsample.
+The loop for the reference clustering, with $B = `r B`$:
+
+```{r stability}
+# Recluster B subsamples of 80% of the scats; compare each with the
+# reference clustering of the same scats.
+set.seed(seed)
+stability_ref <- replicate(B, {
+  rows <- sample(n, size_sub)
+  fit <- kmeans(X[rows, ], centers = 3, nstart = 25)
+  ari(fit$cluster, km$cluster[rows])
+})
+summary(stability_ref)
+```
+
+### Varying K
+
+The figure repeats the loop for each $K = 2, \ldots, 6$ and draws the
+distribution of the `r B` ARI values of each.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r stability-sweep}
+#| output: false
+# Subsample stability of K-means with K clusters on a feature matrix, given
+# the clustering of all observations.
+stability <- function(features, K, cluster_all) {
+  set.seed(seed)
+  replicate(B, {
+    rows <- sample(nrow(features), size_sub)
+    fit <- kmeans(features[rows, ], centers = K, nstart = 25)
+    ari(fit$cluster, cluster_all[rows])
+  })
+}
+K_stab <- 2:6
+stab_scat <- map(K_stab, function(K) {
+  stability(X, K, k_scat$cluster[[K]])
+})
+stab_data <- tibble(K = rep(K_stab, each = B),
+                    ARI = unlist(stab_scat))
+stab_median <- map_dbl(stab_scat, median)
+names(stab_median) <- K_stab
+cut_low <- 0.8
+cut_split <- 0.5
+stab_low <- map_dbl(stab_scat, function(a) {
+  mean(a < cut_low)
+})
+names(stab_low) <- K_stab
+stab_split <- map_dbl(stab_scat, function(a) {
+  mean(a < cut_split)
+})
+names(stab_split) <- K_stab
+stopifnot(stab_median[["3"]] < stab_median[["4"]])
+
+# Axis for the ARI.
+ari_axis <- scale_y_continuous(breaks = seq(0, 1, by = 0.2),
+                               minor_breaks = seq(0.1, 0.9, by = 0.2))
+stopifnot(min(stab_data$ARI) >= -0.1)
+stability_plot <- ggplot(stab_data, aes(x = factor(K), y = ARI)) +
+  violin +
+  ari_axis +
+  coord_cartesian(ylim = c(-0.1, 1)) +
+  labs(x = "Number of clusters K",
+       y = "ARI with clustering of all scats",
+       title = paste(B, "subsamples of", size_sub, "scats, K-means"),
+       caption = "Lines = quartiles and median.")
+```
+:::
+
+```{r stability-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+stability_plot
+```
+
+The median ARI is `r fmt(stab_median[["2"]])` for $K = 2$,
+`r fmt(stab_median[["3"]])` for $K = 3$ and `r fmt(stab_median[["4"]])` for
+$K = 4$, and `r fmt(stab_median[["5"]])` and `r fmt(stab_median[["6"]])` for
+$K = 5$ and 6. The median hides the shape at $K = 2$: most subsamples
+reproduce the split exactly, but `r pct(stab_split[["2"]])` give an ARI
+below `r cut_split`, subsamples in which the two clusters divide the scats
+some other way. With $K = 3$, the reference, `r pct(stab_low[["3"]])` of the
+subsamples give an ARI below `r cut_low`, and the reference is less stable
+than $K = 4$.
+
+A cluster that appears in some subsamples and not in others is a feature
+of this particular sample, not of the population, and should not be
+reported as a group. Stability is necessary, not sufficient: a stable
+clustering can still be a stable way of cutting up data that have no
+groups, as the next section shows.
+
+## Validation
+
+### Internal and external validation
+
+**Internal validation** judges a clustering from the features alone: the
+within-cluster sum of squares, the silhouette widths, the stability. It is
+always available, and it can only say how well the clusters fit the
+features. **External validation** compares the clustering with labels
+recorded independently of the features, here the DNA species, by the
+adjusted Rand index. It answers whether the clusters are the groups someone
+cares about, and it is possible here only because these scats were
+identified by DNA. A clustering is used precisely when no such labels exist,
+so in real use external validation is rarely possible.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r external}
+#| output: false
+# ARI of each clustering with the species, and of K-means at each K.
+ari_species <- map_dbl(partitions, ari, cluster_2 = scat$Species)
+names(ari_species) <- decisions$choice
+external_tibble <- tibble(Decision = decisions$decision,
+                          Choice = decisions$choice,
+                          `ARI with species` = fmt(ari_species))
+external_table <- knitr::kable(external_tibble, align = "llr")
+ari_species_K <- map_dbl(k_scat$cluster[-1], ari,
+                         cluster_2 = scat$Species)
+names(ari_species_K) <- k_scat$K[-1]
+
+# The reference clustering against the species.
+ref_table <- table(Cluster = relabel(km$cluster), Species = scat$Species)
+```
+:::
+
+The reference clustering against the species:
+
+```{r reference-species}
+#| echo: false
+ref_table
+```
+
+and the ARI with the species of every clustering of the decisions table:
+
+```{r external-table}
+#| echo: false
+external_table
+```
+
+No clustering recovers the species well. The reference clustering's ARI with
+the species is `r fmt(ari_species[1])`, and the other rows range from
+`r fmt(min(ari_species[-1]))` to `r fmt(max(ari_species[-1]))`. Across
+$K = 2, \ldots, 10$, K-means reaches at most `r fmt(max(ari_species_K))`, at
+$K = `r names(which.max(ari_species_K))`$. The internal criteria preferred
+$K = `r k_best`$ and the high-isotope coyote cluster; the species are not
+the dominant structure in these measurements.
+
+### Permuted data
+
+A clustering algorithm returns $K$ clusters whatever the data. To see what
+a clustering of data with no groups looks like, permute each feature's
+column of the scats separately: every feature keeps its exact values and
+distribution, but the association between features is destroyed, so only
+what each feature's own distribution can do (a heavy tail, a second mode)
+is left. The first tab shows one such **permuted** data set clustered
+exactly as the reference was; the other two compare the criteria of the
+previous sections on the scats and on a set of permuted data sets.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r permuted}
+#| output: false
+# Twenty data sets, each feature permuted separately.
+n_perm <- 20
+set.seed(seed)
+X_perm <- map(seq_len(n_perm), function(r) {
+  apply(X, 2, sample)
+})
+
+# K-means sweep of each permuted data set.
+k_perm <- map(X_perm, function(Xp) {
+  sweep_K(Xp, dist(Xp))
+})
+sil_perm <- map(k_perm, "avg_sil") |>
+  do.call(what = cbind)
+sil_perm_mean <- rowMeans(sil_perm)
+
+# Median subsample ARI of K-means on each permuted data set (rows) and
+# each K (columns), and its mean over the permuted data sets.
+stab_perm <- map(seq_len(n_perm), function(r) {
+  map_dbl(K_stab, function(K) {
+    median(stability(X_perm[[r]], K, k_perm[[r]]$cluster[[K]]))
+  })
+}) |>
+  do.call(what = rbind)
+colnames(stab_perm) <- K_stab
+stab_perm_median <- colMeans(stab_perm)
+
+# The scats and the first permuted data set on the isotope ratios, each
+# colored by its own K-means clustering with K = 3.
+iso_cluster <- function(features, cluster, label) {
+  scale_back <- attr(X, "scaled:scale")
+  center_back <- attr(X, "scaled:center")
+  tibble(d13C = features[, "d13C"] * scale_back[["d13C"]] +
+           center_back[["d13C"]],
+         d15N = features[, "d15N"] * scale_back[["d15N"]] +
+           center_back[["d15N"]],
+         Cluster = factor(cluster),
+         data = label)
+}
+perm_levels <- c("Scats", "Permuted")
+perm_cluster_data <- bind_rows(
+  iso_cluster(X, relabel(k_scat$cluster[[3]]), "Scats"),
+  iso_cluster(X_perm[[1]], k_perm[[1]]$cluster[[3]], "Permuted")
+) |>
+  mutate(data = factor(data, levels = perm_levels))
+perm_cluster_plot <- ggplot(perm_cluster_data,
+                            aes(x = d13C, y = d15N,
+                                color = Cluster, shape = Cluster)) +
+  geom_point(size = 2, alpha = 0.8) +
+  facet_wrap(~ data) +
+  scale_color_manual(values = cluster_colors) +
+  scale_shape_manual(values = cluster_shapes) +
+  scale_x_continuous(breaks = seq(-28, -20, by = 4),
+                     minor_breaks = seq(-30, -18, by = 4)) +
+  iso_y +
+  iso_coord +
+  labs(x = "Carbon isotope ratio d13C",
+       y = "Nitrogen isotope ratio d15N",
+       title = "K-means, K = 3, each data set clustered separately") +
+  theme(legend.position = "bottom")
+
+# Average silhouette width against K: scats and permuted (mean of the
+# permuted data sets).
+data_colors <- c(Scats = "#000000", Permuted = "#D55E00")
+data_shapes <- c(Scats = 16, Permuted = 17)
+data_lines <- c(Scats = "solid", Permuted = "dashed")
+data_scales <- list(
+  scale_color_manual(values = data_colors),
+  scale_shape_manual(values = data_shapes),
+  scale_linetype_manual(values = data_lines),
+  labs(color = NULL, shape = NULL, linetype = NULL),
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.98, 0.98),
+        legend.justification = c(1, 1))
+)
+sil_compare <- tibble(K = rep(K_values, 2),
+                      avg_sil = c(k_scat$avg_sil, sil_perm_mean),
+                      data = rep(perm_levels, each = length(K_values))) |>
+  filter(K >= 2) |>
+  mutate(data = factor(data, levels = perm_levels))
+sil_compare_plot <- ggplot(sil_compare,
+                           aes(x = K, y = avg_sil, color = data,
+                               shape = data, linetype = data)) +
+  geom_line() +
+  geom_point(size = 2) +
+  data_scales +
+  k_axis +
+  scale_y_continuous(breaks = seq(0, 0.5, by = 0.1),
+                     minor_breaks = seq(0.05, 0.45, by = 0.1)) +
+  coord_cartesian(xlim = c(1, 10), ylim = c(0, 0.5)) +
+  labs(x = "Number of clusters K",
+       y = "Average silhouette width",
+       title = paste("K-means; permuted: mean of", n_perm, "data sets"))
+
+# Median subsample ARI against K: scats and the mean over the permuted
+# data sets.
+stab_compare <- tibble(K = rep(K_stab, 2),
+                       median_ari = c(stab_median, stab_perm_median),
+                       data = rep(perm_levels, each = length(K_stab))) |>
+  mutate(data = factor(data, levels = perm_levels))
+stab_compare_plot <- ggplot(stab_compare,
+                            aes(x = K, y = median_ari, color = data,
+                                shape = data, linetype = data)) +
+  geom_line() +
+  geom_point(size = 2) +
+  data_scales +
+  scale_x_continuous(breaks = K_stab, minor_breaks = NULL) +
+  ari_axis +
+  coord_cartesian(xlim = c(1.8, 6.2), ylim = c(0, 1)) +
+  theme(legend.position.inside = c(0.98, 0.02),
+        legend.justification = c(1, 0)) +
+  labs(x = "Number of clusters K",
+       y = "Median ARI over subsamples",
+       title = paste("K-means; permuted: mean of", n_perm, "data sets"))
+
+# Quantities quoted in the text.
+perm_sil_range <- range(sil_perm[K_values == 3, ])
+perm_beats <- mean(sil_perm[K_values == 3, ] >= avg_sil_of(3))
+k_perm_best <- K_stab[which.max(stab_perm_median)]
+perm_stab_range <- range(stab_perm[, as.character(k_perm_best)])
+perm_stab_over <- mean(stab_perm[, "3"] >= stab_median[["3"]])
+
+# The permuted data sets less stable than the scats at K = 3, in words.
+stab_beaten <- if (perm_stab_over == 0) {
+  "every permuted data set"
+} else {
+  paste(pct(1 - perm_stab_over), "of the permuted data sets")
+}
+sil_gap <- k_scat$avg_sil - sil_perm_mean
+names(sil_gap) <- K_values
+first_below <- K_values[which(sil_gap < 0.01)[1]]
+stopifnot(sil_gap[["2"]] > 0.1,
+          all(sil_gap[K_values >= first_below] < 0.01))
+```
+:::
+
+::: {.panel-tabset}
+#### Clusters
+```{r perm-cluster-figure}
+#| echo: false
+#| fig-width: 8
+#| fig-height: 4.5
+perm_cluster_plot
+```
+
+#### Silhouette
+```{r perm-sil-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+sil_compare_plot
+```
+
+#### Stability
+```{r perm-stab-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+stab_compare_plot
+```
+:::
+
+K-means cuts the permuted data into three clusters just as readily as the
+scats. With $K = 3$, the
+`r n_perm` permuted data sets have average silhouette widths from
+`r fmt(perm_sil_range[1])` to `r fmt(perm_sil_range[2])`, against
+`r fmt(avg_sil_of(3))` for the scats, and `r pct(perm_beats)` of them score
+at least as high as the scats. The scats stand clearly above the permuted
+data only at $K = 2$, by `r fmt(sil_gap[["2"]])`; at $K = 3$ and 4 the
+margin is `r fmt(sil_gap[["3"]])` and `r fmt(sil_gap[["4"]])`, and from
+$K = `r first_below`$ on the permuted data score about as high or higher.
+Averaged over the permuted data sets, the median subsample ARI is largest
+at $K = `r k_perm_best`$, `r fmt(max(stab_perm_median))`, and on single
+permuted data sets it ranges from `r fmt(perm_stab_range[1])` to
+`r fmt(perm_stab_range[2])` at that $K$: on some data sets without associations
+between features, K-means cuts the points nearly the same way every time,
+because the cut follows the shape of the cloud of points, not groups in it.
+
+The comparison with permuted data is a baseline for an internal criterion,
+from `r n_perm` permutations, so its percentages are rough. At $K = 3$ the
+two criteria disagree. The scats' average silhouette width exceeds the
+permuted data's by `r fmt(sil_gap[["3"]])`, with `r pct(perm_beats)` of the
+permuted data sets scoring as high, so the three clusters are only slightly
+better separated than those of data whose features are unrelated. The
+scats' median subsample ARI, `r fmt(stab_median[["3"]])`, is higher than
+that of `r stab_beaten`, so the partition is more reproducible than a cut
+of unrelated features.
+
+## Principal component scores
+
+### Score-based clustering
+
+The scores of the principal component plane drawn throughout this lecture
+can themselves be the features of a clustering. The tabs repeat the
+reference clustering, then K-means with $K = 3$ on the first $M = 1$ and
+$M = 2$ principal component scores, drawn on the same plane.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r pc-clusters}
+#| output: false
+# K-means with K = 3 on the first M scores, M = 1, ..., p.
+p <- ncol(X)
+pc_partitions <- map(seq_len(p), function(M) {
+  kmeans_cluster(Z[, seq_len(M), drop = FALSE], 3)
+})
+pc_tibble <- tibble(M = seq_len(p),
+                    `Cumulative PVE` = pct(cumsum(pve)),
+                    `ARI with reference` = fmt(map_dbl(pc_partitions, ari,
+                                                       km$cluster)),
+                    `ARI with species` = fmt(map_dbl(pc_partitions, ari,
+                                                     scat$Species)))
+pc_table <- knitr::kable(pc_tibble, align = "rrrr")
+pc_plots <- map(pc_partitions[1:2], partition_plot)
+ari_pc_p <- ari(pc_partitions[[p]], km$cluster)
+
+# Largest difference between distances on all p scores and on the
+# standardized features.
+distance_gap <- max(abs(dist(Z) - dist(X)))
+```
+:::
+
+::: {.panel-tabset}
+#### Standardized features
+```{r pc-reference-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+partition_plots[["Reference"]]
+```
+
+#### M = 1
+```{r pc-m1-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+pc_plots[[1]]
+```
+
+#### M = 2
+```{r pc-m2-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4.5
+pc_plots[[2]]
+```
+:::
+
+With $M = 1$ the clusters are three bands of the first score, cut by
+vertical lines; with $M = 2$ they are regions of the plane, drawn exactly as
+K-means sees them. The reference clustering, which uses all six features,
+has a few scats sitting among another cluster's on this plane, because it
+also separates scats along directions the plane does not show.
+
+### Preserved distances
+
+Keeping all $p$ components changes nothing. The scores of scat $i$ are
+$z_i = \boldsymbol{\Phi}^\top x_i$, with $\boldsymbol{\Phi}$ the
+$p \times p$ orthogonal matrix of loading vectors, so
+
+$$\left\|z_i - z_{i'}\right\|^2 = \left(x_i - x_{i'}\right)^\top\boldsymbol{\Phi}\boldsymbol{\Phi}^\top\left(x_i - x_{i'}\right) = \left\|x_i - x_{i'}\right\|^2.$$
+
+An orthogonal transformation preserves every Euclidean distance, so every
+Euclidean clustering of all $p$ scores is the clustering of the
+standardized features. Keeping
+only the first $M < p$ scores drops the terms of the last $p - M$
+components from every squared distance: the clustering then ignores
+whatever separates the observations in the low-variance directions, which
+may be noise or may be the groups.
+
+```{r pc-table-show}
+#| echo: false
+pc_table
+```
+
+On the scats, distances on all $p$ scores and on the features agree to
+within $`r sci(distance_gap)`$, and the
+clustering on all $p$ scores has ARI `r fmt(ari_pc_p)` with the reference.
+The clustering on the first $M = 2$ scores, which carry `r pct(cumsum(pve)[2])`
+of the variance, has ARI `r pc_tibble[["ARI with reference"]][2]` with the
+reference. Clustering on scores is one more feature decision (decision 1
+of the four), and the table shows it changes the partition.
+
+## Clustering and classification
+
+### Labeled scats
+
+The species is recorded for every scat, so the same features can instead
+train a classifier. Linear discriminant analysis, from the
+[LDA](../04-classification/50-lda.qmd) lecture, with its error rate
+estimated by leave-one-out cross-validation (`CV = TRUE`):
+
+```{r lda}
+# LDA of species on the six standardized features, leave-one-out CV.
+scat_features <- data.frame(Species = scat$Species, X)
+lda_cv <- MASS::lda(Species ~ ., data = scat_features, CV = TRUE)
+table(Predicted = lda_cv$class, Species = scat$Species)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r compare-table}
+#| output: false
+# Leave-one-out error rate of LDA, and the error rate of the reference
+# clustering when each cluster is labeled with its most common species.
+lda_error <- mean(lda_cv$class != scat$Species)
+majority_species <- apply(ref_table, 1, function(row) {
+  colnames(ref_table)[which.max(row)]
+})
+km_species <- majority_species[as.character(relabel(km$cluster))]
+km_error <- mean(km_species != scat$Species)
+lda_ari <- ari(lda_cv$class, scat$Species)
+never_predicted <- setdiff(levels(scat$Species), majority_species)
+stopifnot(length(never_predicted) == 1)
+
+# Baseline: every scat assigned the most common species.
+most_common <- names(which.max(table(scat$Species)))
+baseline_error <- mean(scat$Species != most_common)
+baseline_ari <- ari(rep(most_common, n), scat$Species)
+
+compare_tibble <- tibble(
+  ` ` = c("Uses the species", "Question answered",
+          "ARI with species", "Error rate"),
+  `K-means, K = 3` = c("No (only to label clusters)",
+                       "What groups do the features form?",
+                       fmt(ari_species[1]),
+                       paste(pct(km_error), "(resubstitution)")),
+  `LDA` = c("Yes, to fit",
+            "Which species left a new scat?",
+            paste(fmt(lda_ari), "(leave-one-out)"),
+            paste(pct(lda_error), "(leave-one-out)")),
+  `Always most common` = c("Only its counts",
+                           "Which species is most common?",
+                           fmt(baseline_ari),
+                           pct(baseline_error))
+)
+compare_table <- knitr::kable(compare_tibble, align = "lll")
+```
+:::
+
+```{r compare-table-show}
+#| echo: false
+compare_table
+```
+
+The two methods answer different questions. LDA is told the species and
+looks for the directions in feature space that separate them; its
+leave-one-out error rate is `r pct(lda_error)`, and the ARI of its
+leave-one-out predictions with the species is `r fmt(lda_ari)`. K-means
+minimizes the within-cluster sum of squares without being told the
+species, so it splits the scats along their largest differences, which on
+these scats are size and the isotope ratios, not species.
+
+Labeling each K-means cluster with its most common species gives an error
+rate of `r pct(km_error)`. That is a resubstitution error: the labels were
+chosen using the species of all `r n` scats and scored on the same scats,
+which favors K-means, so LDA's advantage is if anything understated. Two
+clusters get the label `r most_common`, so `r and_list(code(never_predicted))`
+is never predicted. Assigning every scat the most common species,
+`r most_common`, gives an error rate of `r pct(baseline_error)`, the
+baseline both methods should be read against. When labels exist and the
+goal is to predict them, a classifier is the right tool; clustering is for
+when there are none.
+
+## Reporting
+
+### Checklist
+
+A clustering is reproducible and interpretable only if the report states:
+
+- **Features**: which explanatory variables, how they were transformed
+and how missing values were handled (here, complete cases and which
+observations that removed),
+- **Scaling**: whether and how the features were standardized,
+- **Dissimilarity**: Euclidean or another,
+- **Algorithm**: K-means (with the number of random starts) or hierarchical
+clustering with its linkage, and the seed,
+- **$K$ and how it was chosen**: the criteria computed, what each
+recommended and any outside knowledge used,
+- **Stability**: how the clustering held up over subsamples, and
+- **Validation**: which internal criteria were computed, whether they beat
+permuted data and whether any external labels were available.
+
+### Description, not discovery
+
+A clustering is a description of a sample under the analyst's choices. It
+always returns $K$ clusters, and the earlier sections show the partition
+moving with every decision and, for these scats, scoring only slightly
+better than permuted data at the $K$ that matches the number of species.
+Clusters are not evidence that the observations come in natural kinds.
+That matters when the observations are people: clusters of customers,
+patients or students are labels the analysis created, and treating them as
+real types, and acting on them, can stereotype or misallocate people who
+differ little from those in the next cluster.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+- **Model-based clustering.** A mixture of multivariate normal
+distributions treats the cluster of each observation as a missing class
+label, as in LDA and QDA without the labels, fits the mixture by the EM
+algorithm, gives each observation a probability of belonging to each
+cluster, and chooses $K$ and the covariance structure by BIC (the `mclust`
+package).
+- **Density-based clustering.** DBSCAN and related methods define clusters
+as dense regions separated by sparse ones, find $K$ themselves, and leave
+some observations unassigned as noise (the `dbscan` package).
+- **Consensus clustering.** Combines the clusterings of many subsamples into
+a matrix of how often each pair of observations is clustered together, and
+clusters that matrix.
+- **Missing values.** Imputing missing features, rather than dropping the
+observations, keeps every observation at the cost of a model for the
+missing values.
+:::
+
+## Conclusion
+
+Every clustering rests on decisions the data do not make: the features and
+their scaling, the dissimilarity, the algorithm and the number of clusters
+$K$. The adjusted Rand index compares two partitions of the same
+observations through the pairs of observations they put together, corrected
+for the agreement expected by chance, so it measures how much a partition
+moves when one decision changes.
+
+The within-cluster sum of squares decreases as $K$ grows and cannot choose
+$K$ by itself. The silhouette width $s_i = (b_i - a_i)/\max(a_i, b_i)$
+compares each observation's mean dissimilarity to its own cluster with that
+to the nearest other cluster, and the average silhouette width is one
+criterion for $K$. Reclustering subsamples
+and comparing them with the original clustering by the adjusted Rand index
+measures stability, and unstable clusters should not be reported.
+
+Internal criteria judge a clustering from the features alone; external
+validation against independent labels is rarely possible, since a clustering
+is used when there are no labels. A clustering algorithm returns clusters
+even when the data have none, so internal criteria are judged against data
+whose features have been permuted to remove their associations. Clustering
+on all principal component scores is the same as clustering the standardized
+features, and on the first $M$ it is a different choice of features. A
+classifier answers a different question from a clustering: it predicts known
+labels, where a clustering describes groups in the features. A responsible
+report states every decision, how $K$ was chosen, the stability and what
+was and was not validated, and presents the clusters as a description rather
+than a discovery of natural kinds.
+
+This lecture closes the three clustering lectures.

@@ -56,6 +56,11 @@ book:
       - 09-svm/10-maximal-margin-classifier.qmd
       - 09-svm/20-support-vector-classifier.qmd
       - 09-svm/30-support-vector-machines.qmd
+    - part: "Clustering"
+      chapters:
+      - 12-unsupervised/10-k-means-clustering.qmd
+      - 12-unsupervised/20-hierarchical-clustering.qmd
+      - 12-unsupervised/30-clustering-in-practice.qmd
     - part: "Deep Learning"
       chapters:
       - 10-deep-learning/10-single-layer-neural-networks.qmd

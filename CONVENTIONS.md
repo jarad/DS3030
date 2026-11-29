@@ -100,7 +100,9 @@ convention.
   (`03-regression/40-flexibility.qmd` onward). The two meanings are
   contextual. A passage that uses KNN alongside a class count (e.g. KNN
   classification compared with the generative classifiers) must make clear
-  which $K$ is meant rather than introduce a new symbol for either.
+  which $K$ is meant rather than introduce a new symbol for either. In the
+  clustering chapters (`12-unsupervised/`) $K$ is the number of clusters;
+  see the clustering bullet below.
 - **$D$ is an indicator (dummy) variable**, e.g.
   $D = \mathrm{I}(\texttt{student} = \texttt{Yes})$ in the `Default`
   examples. A diagonal covariance matrix (Gaussian naive Bayes, in
@@ -576,6 +578,142 @@ convention.
   class. The three-class variable is `three` (`Elk Grove`, `Other`,
   `Sacramento`). Figures in degrees use `coord_fixed(ratio = s_longitude /
   s_latitude)`, as the cats figures do.
+- **In the clustering chapters (`12-unsupervised/`)** there is **no
+  response**: no $Y$, no training and test split, no test error, and no
+  cross-validation of a prediction (each chapter says so). $n$ observations
+  and $p$ features; $x_i = (x_{i1}, \ldots, x_{ip})^\top$ is observation
+  $i$'s feature vector, a column without a leading 1. "Explanatory variable"
+  is the recorded column, written $v_{ij}$, and "feature" the standardized
+  column that enters the clustering, $x_{ij} = (v_{ij} - \bar v_j)/s_j$ with
+  divisor $n - 1$ (`scale()`, `sd()`). $K$ is the **number of clusters**
+  $C_1, \ldots, C_K$, sets of observation indices that **partition**
+  $\{1, \ldots, n\}$; every chapter says, where $K$ first appears, that it
+  was the number of classes in the discriminant analysis chapters and of
+  neighbors in KNN. The **centroid** of $C_k$ is $\bar x_{C_k}$, with
+  coordinates $\bar x_{kj}$ (a generic cluster's is $\bar x_C$). The
+  **within-cluster variation** is ISLR2's pairwise form
+  $W(C_k) = \frac{1}{|C_k|}\sum_{i, i' \in C_k}\sum_j(x_{ij} - x_{i'j})^2$
+  (ordered pairs), equal to $2\sum_{i \in C_k}\|x_i - \bar x_{C_k}\|^2$, and
+  the **within-cluster sum of squares** is $\text{WSS} =
+  \frac12\sum_kW(C_k) = \sum_k\sum_{i \in C_k}\|x_i - \bar x_{C_k}\|^2$,
+  `kmeans()`'s `tot.withinss`; "total within-cluster variation"
+  $\sum_kW(C_k)$ is twice WSS. A **dissimilarity** between observations is
+  $d(x_i, x_{i'})$, Euclidean unless said otherwise. Fitted centroids, sizes
+  and criteria are described with "estimate" where the word is needed, never
+  "coefficient". Cluster numbers are labels only; figures renumber them by a
+  rule each chapter states. Symbols reused from earlier chapters: $C$ (clusters;
+  the support vector classifier's budget and the early chapters' class
+  count), $W$ (within-cluster variation; the neural network chapters' weight
+  matrix $\mathbf{W}$, bold), $Q$ (the K-means objective; the trees
+  chapters' impurity), $m$ (K-means centroids $m_k$ and the hierarchical
+  chapter's current number of clusters; the random forest's variables per
+  split and the softmax class index), $d$ (dissimilarity, always with
+  arguments; the polynomial degree), $B$ (subsamples; bootstrap samples and
+  trees, acknowledged in `30-clustering-in-practice.qmd`), $E_{\text{pairs}}$
+  (always subscripted; expectation $E[\cdot]$ and the classification error
+  impurity $E$), $r(x_i, x_{i'})$ (a correlation, always with arguments;
+  residuals and the language model's previous word), and $s_i$ (silhouette
+  width; the standard deviation $s_j$, which the third chapter writes
+  $\text{sd}_j$ instead, and the trees' cut point $s$). Only $K$ (all three
+  chapters) and $B$ (the third) are acknowledged in the text. The seed is
+  20261129, the date the files were created, set in the `packages` chunk,
+  with `set.seed(seed)` before every set of random K-means starts and every
+  random draw.
+- **In the K-means clustering chapter
+  (`12-unsupervised/10-k-means-clustering.qmd`)**, the observation is an
+  **eruption** (`datasets::faithful`, `eruptions` the duration and `waiting`
+  the waiting time to the next eruption, both in minutes); $v_{ij}$ is
+  duration ($j = 1$) or waiting time ($j = 2$) in minutes. The **K-means
+  problem** minimizes $\sum_kW(C_k)$, equivalently WSS; the **K-means
+  algorithm** (Lloyd's algorithm) starts from $K$ distinct observations
+  drawn at random as centroids (not ISLR2's random initial assignment,
+  which the chapter mentions), then alternates **assign** and **update**.
+  $m_k$ is the current centroid of cluster $k$, a point in feature space,
+  equal to $\bar x_{C_k}$ after an update; $Q(C, m) = \sum_k\sum_{i \in
+  C_k}\|x_i - m_k\|^2$ is the objective for any partition $C = (C_1, \ldots,
+  C_K)$ and points $m = (m_1, \ldots, m_K)$, so WSS is $Q(C, \bar x)$;
+  $C^{(t)}$ and $\bar x^{(t)}$ are the partition and centroids after round
+  $t$. A **round** is one assign step with the centroids it used (and the
+  update that follows). The square of the Euclidean distance $d(x_i,
+  x_{i'}) = \|x_i - x_{i'}\|$ enters the objective. Words: **unsupervised**,
+  **clusters**, **partition**, **centroid**, **within-cluster variation**,
+  **within-cluster sum of squares** (WSS), **local optimum**, **random
+  starts** (`nstart`), **elbow**, **perpendicular bisector**, **Voronoi
+  cell**, **spherical** covariance, **hard assignment**. The likelihood
+  writes $X_i \stackrel{ind}{\sim} N_p(\mu_k, \sigma^2\mathbf{I})$ for
+  $i \in C_k$, with $\mu_k$ the cluster mean (estimated by
+  $\bar x_{C_k}$), and $\pi_k$ appears only for LDA's priors. The
+  derivation of the pairwise identity uses $a_i = x_{ij} - \bar x_{kj}$
+  locally (unrelated to the silhouette's $a_i$ and the support vector dual
+  multipliers $a_i$; the chapters are apart). Figures are in minutes with
+  `coord_fixed(ratio = s_eruptions / s_waiting)`, so a distance on the page
+  is a distance between standardized features, and clusters in figures are
+  numbered in order of increasing mean duration (`kmeans()`'s own numbers
+  are arbitrary). `kmeans()` uses `nstart = 20`.
+- **In the hierarchical clustering chapter
+  (`12-unsupervised/20-hierarchical-clustering.qmd`)**, the observation is a
+  **state** (`datasets::USArrests`, `Murder`, `Assault` and `Rape` arrests
+  per 100,000 and `UrbanPop`, a percent; used as recorded, including the
+  Maryland `UrbanPop` error the help page notes, which the chapter states).
+  States are labeled by postal abbreviation (`state.abb`). The dissimilarity
+  is the Euclidean distance $d(x_i, x_{i'})$ itself, not squared, as
+  `dist()` and `hclust()` use it. Dot notation marks the index averaged
+  over: $\bar x_{\cdot j}$ is the mean of feature $j$ over observations and
+  $\bar x_{i\cdot}$ the mean of observation $i$'s features (in the
+  correlation-based dissimilarity $1 - r(x_i, x_{i'})$). The **linkage** is
+  $d(C, C')$ for clusters $C$ and $C'$, with $|C|$ the size and $\bar x_C$
+  the centroid; **complete**, **single**, **average** and **centroid**
+  linkage. In the agglomerative algorithm $m = n, n - 1, \ldots, 2$ is the
+  current number of clusters (not the K-means chapter's centroids $m_k$;
+  the chapter does not say so). $h$ is a cut height (unrelated to the basis
+  functions $h_j$ and the support vector machines chapter's $h(x)$). Words:
+  **dendrogram**, **agglomerative**, **fuse**/**fusion**, **height** (the
+  linkage at which a fusion happens), **leaf**, **cut**, **nested**,
+  **chaining**, **inversion**. The total within-cluster variation
+  $\sum_kW(C_k)$ is used for the comparison with K-means and is twice
+  `tot.withinss` (the chapter says so). Centroid linkage is fit as
+  `hclust(dist(features)^2, method = "centroid")`, and its heights are
+  plotted as square roots so all linkages share the units of distance.
+  `cutree()` numbers clusters in the order their first member appears in
+  the data; figures and the cluster-means table number them from left to
+  right in the dendrogram, and the chapter says so. The illustration cuts
+  at $K = 4$; `kmeans()` uses `nstart = 50`.
+- **In the clustering in practice chapter
+  (`12-unsupervised/30-clustering-in-practice.qmd`)**, the observation is a
+  **scat** (`modeldata::scat`, `Species` `bobcat`/`coyote`/`gray_fox`,
+  identified by DNA), restricted to the $n = 101$ **complete cases** on six
+  measurements (`Length`, `Diameter`, `Mass`, `d13C`, `d15N`, `CN`; `Taper`
+  and `TI`, often missing, and the integer `Age` and `Number` left out).
+  $v_{ij}$ is the recorded measurement (with $\log_{10}$ `Mass` in place of
+  `Mass`) and $x_{ij} = (v_{ij} - \bar v_j)/\text{sd}_j$ the feature, with
+  $\text{sd}_j$, not $s_j$, because $s_i$ is the silhouette width. The
+  **reference clustering** is K-means with $K = 3$ on the six standardized
+  features (25 random starts), chosen from the outside knowledge of three
+  species, which the chapter states. The **adjusted Rand index** (ARI)
+  compares partitions $C_1, \ldots, C_K$ and $C'_1, \ldots, C'_{K'}$
+  ($K'$ clusters, indexed $l$) through $n_{kl} = |C_k \cap C'_l|$ and the
+  totals $n_{k\cdot}$, $n_{\cdot l}$ (dot notation as in the hierarchical
+  chapter), with $E_{\text{pairs}}$ the expected number of pairs together
+  in both by chance; the unadjusted **Rand index** is named once. The
+  **silhouette** uses $a_i$ (mean dissimilarity to the rest of its
+  cluster), $b_i$ (smallest mean dissimilarity to another cluster), the
+  **silhouette width** $s_i = (b_i - a_i)/\max(a_i, b_i)$, and the
+  **average silhouette width** $\bar s$. **Stability** uses $B$
+  **subsamples** of 80% of the observations without replacement (the
+  chapter says $B$ was the number of bootstrap samples and of trees),
+  compared with the clustering of all observations by the ARI. Principal
+  component scores are $z_i = \boldsymbol{\Phi}^\top x_i$ with
+  $\boldsymbol{\Phi}$ the $p \times p$ loading matrix, each loading vector
+  signed so its largest loading in absolute value is positive, and $M$ the
+  number of scores kept, as in the principal components chapters. Words:
+  **researcher degrees of freedom**, **reference clustering**, **internal
+  validation** and **external validation**, **permuted** data (each feature
+  permuted separately), **high-isotope coyote cluster** (the upper-right
+  cluster of coyote scats, in whichever clustering finds it),
+  **resubstitution** error. In figures on the principal component plane,
+  clusters are numbered in increasing order of their mean first score. The
+  scat data also appear in the multilayer neural networks chapter, with
+  training and test scats; here there is no split.
 - **In the single-layer neural networks chapter
   (`10-deep-learning/10-single-layer-neural-networks.qmd`)**, a network with
   $K$ **hidden units**, indexed $k$, is $f(x) = \beta_0 + \sum_k\beta_kA_k$
@@ -777,7 +915,11 @@ convention.
   neural network and deep learning lectures. ISLR2 has thirteen chapters,
   so `14-` is the prefix for material beyond them: `14-language-models/`
   holds the large language models lecture, which has no ISLR2 chapter, and
-  sorts after every ISLR2 folder.
+  sorts after every ISLR2 folder. `12-unsupervised/` holds the clustering
+  lectures of ISLR2 Chapter 12 (Section 12.4); principal components
+  (Sections 12.2-12.3) are taught in `06-regularization/`. The folder sorts
+  after `10-deep-learning/` although clustering is taught (and listed in
+  `_quarto.yml`) before it.
 - **Collapsed callouts use exactly one of three fixed headings** — never a
   variant or a bespoke alternative:
   - `### For example,` — a short illustrative aside inside a theory

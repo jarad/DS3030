@@ -1,0 +1,1547 @@
+# Hierarchical Clustering
+
+[Slides for this lecture](20-hierarchical-clustering_slides.html)
+
+```{r packages}
+#| include: false
+library("tidyverse")
+theme_set(theme_bw())
+
+# The date this file was created, set once; set.seed(seed) again before
+# every random start of K-means.
+seed <- 20261129
+set.seed(seed)
+
+# Printed output wraps at 80 characters.
+options(width = 80)
+
+# Fixed decimals, for use inside $...$, whose hyphen MathJax sets as a
+# minus. Adding 0 after rounding turns a negative zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits, big.mark = ",")
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A count with thousands separators, for prose.
+big <- function(x) {
+  format(x, big.mark = ",", scientific = FALSE)
+}
+
+# "a", "a and b", "a, b, and c".
+and_list <- function(x) {
+  n_x <- length(x)
+  if (n_x == 1) {
+    return(x)
+  }
+  if (n_x == 2) {
+    return(paste(x, collapse = " and "))
+  }
+  paste0(paste(x[-n_x], collapse = ", "), ", and ", x[n_x])
+}
+
+# A name set as code in prose.
+code <- function(x) {
+  paste0("`", x, "`")
+}
+
+# Color-blind-friendly (Okabe-Ito) colors and distinct shapes per cluster.
+cluster_colors <- c("#E69F00", "#0072B2", "#009E73", "#CC79A7")
+cluster_shapes <- c(16, 17, 15, 18)
+
+# Violins with lines at the quartiles and the median.
+violin <- geom_violin(fill = "grey90",
+                      scale = "width",
+                      quantiles = c(0.25, 0.5, 0.75),
+                      quantile.linetype = "solid")
+
+# Postal abbreviation of each state, for labels.
+abb <- setNames(state.abb, state.name)
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **explain** what a dendrogram records, **read** the dissimilarity at which
+two observations or clusters fuse from its vertical axis rather than from
+horizontal proximity, and **explain** why cutting it at different heights
+gives nested clusterings,
+- **carry out** agglomerative clustering with complete linkage by hand from a
+small dissimilarity matrix, recording the fusion heights,
+- **define** complete, single, average, and centroid linkage, and **predict**
+the chaining of single linkage and the inversions of centroid linkage,
+- **explain** why the explanatory variables are standardized before
+Euclidean dissimilarities are computed, **predict** which variable dominates
+when they are not, and **distinguish** Euclidean from correlation-based
+dissimilarity,
+- **compare** hierarchical clustering with K-means clustering (nesting,
+within-cluster variation, cost, and agreement at the same $K$), and
+**report** a clustering by its dissimilarity, linkage, cut height, cluster
+sizes, and cluster means in the units of the data.
+:::
+
+This is the second of three lectures on clustering. K-means clustering asks
+for the number of clusters $K$ before it starts and returns one partition
+$C_1, \ldots, C_K$ of the observations. Hierarchical clustering returns a
+tree, the **dendrogram**, from which a clustering into any number of clusters,
+from 1 to $n$, can be read without refitting. As in the previous lecture,
+$K$ is the number of clusters (in the discriminant analysis lectures it was
+the number of classes, and in KNN the number of neighbors). The reading is
+ISLR2 Section 12.4.2.
+
+There is still no response. Every observation is used, there are no training
+and test observations, and there is no test error to estimate.
+
+## State arrests
+
+### Data
+
+**Question.** Which US states are alike in their rates of violent-crime
+arrests and in how urban they are, and how do the groups differ?
+
+**Data.** `datasets::USArrests` records, for each of the
+`r nrow(USArrests)` US states in 1973, the arrests per 100,000 residents for
+murder (`Murder`), assault (`Assault`), and rape (`Rape`), and the percent of
+the population living in urban areas (`UrbanPop`). The observations are
+**states**; the four columns are the explanatory variables. The data's help
+page notes one transcription error, Maryland's `UrbanPop` (recorded as
+`r USArrests["Maryland", "UrbanPop"]`; the source gives 76.6); this lecture
+uses the data as recorded.
+
+```{r arrests}
+# The 50 states and the four explanatory variables.
+arrests <- USArrests
+n <- nrow(arrests)
+p <- ncol(arrests)
+
+head(arrests)
+```
+
+### Scales
+
+The first tab plots all four explanatory variables on one axis, in their own
+units; the other two plot pairs of them, each state a point labeled with its
+postal abbreviation.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r scales}
+#| output: false
+# Standard deviation of each explanatory variable, in its own unit.
+raw_sd <- sapply(arrests, sd)
+
+# The four variables on one axis.
+variable_levels <- c("Murder", "Assault", "UrbanPop", "Rape")
+scales_plot <- arrests |>
+  pivot_longer(everything(), names_to = "variable") |>
+  mutate(variable = factor(variable, levels = variable_levels)) |>
+  ggplot(aes(x = variable, y = value)) +
+  violin +
+  geom_point(alpha = 0.4, size = 1) +
+  scale_y_continuous(breaks = seq(0, 350, by = 50),
+                     minor_breaks = seq(25, 325, by = 50),
+                     limits = c(0, 350)) +
+  labs(x = NULL,
+       y = "Value in its own unit",
+       title = paste(n, "states"),
+       caption = paste("Lines = quartiles and median. UrbanPop is a",
+                       "percent; the others are arrests per 100,000."))
+
+# Each state at its abbreviation, for a pair of variables.
+arrests_abb <- arrests |>
+  rownames_to_column("state") |>
+  mutate(abb = abb[state])
+
+murder_assault_plot <- ggplot(arrests_abb,
+                              aes(x = Assault, y = Murder, label = abb)) +
+  geom_point(size = 1, color = "grey40") +
+  ggrepel::geom_text_repel(size = 3, max.overlaps = Inf, seed = seed) +
+  scale_x_continuous(breaks = seq(0, 350, by = 50),
+                     minor_breaks = seq(25, 375, by = 50),
+                     limits = c(25, 350)) +
+  scale_y_continuous(breaks = seq(0, 20, by = 5),
+                     minor_breaks = seq(2.5, 17.5, by = 5),
+                     limits = c(0, 18)) +
+  labs(x = "Assault arrests per 100,000",
+       y = "Murder arrests per 100,000",
+       title = paste(n, "states"))
+
+urban_rape_plot <- ggplot(arrests_abb,
+                          aes(x = UrbanPop, y = Rape, label = abb)) +
+  geom_point(size = 1, color = "grey40") +
+  ggrepel::geom_text_repel(size = 3, max.overlaps = Inf, seed = seed) +
+  scale_x_continuous(breaks = seq(30, 90, by = 10),
+                     minor_breaks = seq(35, 95, by = 10),
+                     limits = c(30, 92)) +
+  scale_y_continuous(breaks = seq(0, 50, by = 10),
+                     minor_breaks = seq(5, 45, by = 10),
+                     limits = c(5, 47)) +
+  labs(x = "Urban population (%)",
+       y = "Rape arrests per 100,000",
+       title = paste(n, "states"))
+
+# Correlations among the four variables.
+cor_arrests <- cor(arrests)
+```
+:::
+
+::: {.panel-tabset}
+#### Scales
+```{r scales-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.2
+scales_plot
+```
+
+#### Murder and assault
+```{r murder-assault-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.2
+murder_assault_plot
+```
+
+#### Urban population and rape
+```{r urban-rape-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.2
+urban_rape_plot
+```
+:::
+
+Assault arrests run from `r min(arrests$Assault)` to
+`r max(arrests$Assault)` per 100,000, while murder arrests stay below
+`r ceiling(max(arrests$Murder))`: the standard deviations are
+`r and_list(paste(code(names(raw_sd)), fmt(raw_sd, 1)))`. Murder and assault
+rise together (correlation `r fmt(cor_arrests["Murder", "Assault"])`), with
+southern states such as Georgia, Mississippi, and Louisiana high on murder.
+Rape arrests rise with urban population (correlation
+`r fmt(cor_arrests["UrbanPop", "Rape"])`), with Nevada, Alaska, and
+California highest. Neither scatterplot shows clearly separated groups.
+
+## Dissimilarity
+
+### Euclidean distance
+
+Clustering needs a **dissimilarity** between two observations, a number that
+is small when they are alike. The usual choice is the Euclidean distance
+
+$$d(x_i, x_{i'}) = \left[\sum_{j=1}^p\left(x_{ij} - x_{i'j}\right)^2\right]^{1/2},$$
+
+where
+
+- $x_i = \left(x_{i1}, \ldots, x_{ip}\right)^\top$ holds the $p$ features
+of observation $i = 1, \ldots, n$, a column without a leading 1, and
+- $d(x_i, x_{i'})$ is the dissimilarity between observations $i$ and $i'$.
+
+This is the dissimilarity of the K-means lecture, whose within-cluster
+variation adds up squared distances; `dist()` and `hclust()` use the distance
+itself.
+
+Each feature contributes its squared difference. Averaged over all $n^2$
+ordered pairs of observations, the contribution of feature $j$ is
+
+$$\frac{1}{n^2}\sum_{i=1}^n\sum_{i'=1}^n\left(x_{ij} - x_{i'j}\right)^2 = \frac{1}{n^2}\sum_{i=1}^n\sum_{i'=1}^n\left[\left(x_{ij} - \bar x_{\cdot j}\right) - \left(x_{i'j} - \bar x_{\cdot j}\right)\right]^2 = 2\,\frac{1}{n}\sum_{i=1}^n\left(x_{ij} - \bar x_{\cdot j}\right)^2,$$
+
+where
+
+- $\bar x_{\cdot j} = \frac{1}{n}\sum_i x_{ij}$ is the mean of feature $j$
+over the observations, the dot marking the index averaged over.
+
+The right side is twice the variance of feature $j$ computed with divisor $n$.
+The standardization below uses divisor $n - 1$, which multiplies every
+feature's variance by the same factor, $n/(n - 1)$, and leaves the shares
+unchanged.
+
+The cross term vanishes because deviations from the mean sum to 0. Summing
+over the features, a feature's share of the *average* squared distance is
+its share of the total variance.
+
+```{r assault-share}
+# Each variable's share of the total variance, which is its average share
+# of the squared Euclidean distance between two states.
+variance_share <- raw_sd^2 / sum(raw_sd^2)
+```
+
+If the four explanatory variables of the states enter as recorded,
+`Assault`'s share of the average squared distance between two states is
+`r pct(variance_share[["Assault"]])`, and `Murder`'s
+`r pct(variance_share[["Murder"]], 2)`. The section on scale dependence
+shows that the distance between two states is then, almost exactly, their
+difference in assault arrests.
+
+### Standardization
+
+The features are therefore the standardized explanatory variables,
+
+$$x_{ij} = \frac{v_{ij} - \bar v_j}{s_j},$$
+
+where
+
+- $v_{ij}$ is explanatory variable $j$ of state $i$ as recorded,
+- $\bar v_j$ and $s_j$ are its mean and standard deviation over the $n$
+states (divisor $n - 1$, as `scale()` computes), and
+- $x_{ij}$ is feature $j$ of state $i$, as in the K-means lecture.
+
+Every feature then has variance 1 and the same share, $1/p$, of the average
+squared distance. Standardizing is the choice made for ridge
+regression, the lasso, principal components, the support vector classifier,
+and K-means clustering, for the same reason here: the explanatory variables
+are in different units (arrests per 100,000 for three different crimes, and
+a percent), and their spreads in those units say nothing about which
+matters more for similarity. The section on scale dependence below compares
+the clusterings with and without it.
+
+```{r features}
+# Standardized features, one row per state.
+features <- scale(arrests)
+```
+
+### Correlation-based distance
+
+A different dissimilarity looks at the shape of an observation's profile
+rather than its level:
+
+$$1 - r(x_i, x_{i'}), \qquad r(x_i, x_{i'}) = \frac{\sum_j\left(x_{ij} - \bar x_{i\cdot}\right)\left(x_{i'j} - \bar x_{i'\cdot}\right)}{\left[\sum_j\left(x_{ij} - \bar x_{i\cdot}\right)^2\sum_j\left(x_{i'j} - \bar x_{i'\cdot}\right)^2\right]^{1/2}},$$
+
+where
+
+- $r(x_i, x_{i'})$ is the correlation between the $p$ features of
+observation $i$ and those of observation $i'$, and
+- $\bar x_{i\cdot} = \frac{1}{p}\sum_j x_{ij}$ is the mean of observation
+$i$'s features, averaged over the features rather than the observations.
+
+Two observations whose features rise and fall together are close,
+whatever their levels.
+
+It suits features that are measurements of the same kind on the same scale,
+such as the amounts one shopper spends on each of $p$ products, where the
+pattern of purchases matters more than the total spent. The four features of
+a state are different quantities, and a correlation across four numbers is
+unstable, so this lecture uses Euclidean distance.
+
+::: {.callout-note collapse="true"}
+### For example,
+```{r correlation-pair}
+# Standardized features of two states.
+pair <- features[c("Idaho", "Arizona"), ]
+round(pair, 2)
+
+# Correlation-based and Euclidean dissimilarity.
+pair_r <- cor(pair["Idaho", ], pair["Arizona", ])
+pair_d <- dist(pair)[1]
+
+# Share of the pairs of states that are closer than these two.
+all_d <- dist(features)
+closer_share <- mean(all_d < pair_d)
+```
+
+Idaho is below the mean on every feature and Arizona above it, but
+their four features rise and fall together, `Murder` lowest and `Assault`
+highest in each: $r = `r fmt_math(pair_r, 3)`$, a correlation-based
+dissimilarity of `r fmt(1 - pair_r, 3)`. Their Euclidean distance,
+`r fmt(pair_d)`, is larger than `r pct(closer_share, 0)` of the distances
+between two states.
+:::
+
+## Agglomerative algorithm
+
+### Eight states
+
+The algorithm is easiest to follow on a few states. The table lists eight of
+them, with the explanatory variables as recorded.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r eight-states}
+#| output: false
+# Eight states, by abbreviation and name.
+eight <- c("IA", "VT", "ND", "FL", "CA", "NV", "MS", "NC")
+eight_names <- names(abb)[match(eight, abb)]
+
+# Their explanatory variables as recorded.
+eight_table <- arrests[eight_names, ] |>
+  rownames_to_column("State") |>
+  mutate(Abbreviation = eight, .after = State) |>
+  knitr::kable()
+
+# Their dissimilarity matrix, from the features standardized over all 50
+# states.
+D_8 <- as.matrix(dist(features[eight_names, ]))
+dimnames(D_8) <- list(eight, eight)
+dissimilarity_table <- knitr::kable(D_8, digits = 2)
+```
+:::
+
+```{r eight-table}
+#| echo: false
+eight_table
+```
+
+Their Euclidean distances, from the features standardized over all
+`r n` states, are the dissimilarity matrix:
+
+```{r dissimilarity-table}
+#| echo: false
+dissimilarity_table
+```
+
+The smallest dissimilarity is `r fmt(D_8["VT", "ND"])`, between Vermont and
+North Dakota. Three groups stand out: Iowa, Vermont, and North Dakota are
+within `r fmt(max(D_8[1:3, 1:3]))` of one another, as are Florida, California,
+and Nevada (within `r fmt(max(D_8[4:6, 4:6]))`) and Mississippi and North
+Carolina (`r fmt(D_8["MS", "NC"])`).
+
+### Fusions
+
+**Agglomerative** (bottom-up) hierarchical clustering builds the tree from the
+leaves:
+
+1. Start with $n$ clusters, one observation each, and compute the
+$n(n - 1)/2$ dissimilarities between pairs of observations.
+2. For $m = n, n - 1, \ldots, 2$, where $m$ is the current number of
+clusters: find the two clusters with the smallest dissimilarity and **fuse**
+them into one, recording that dissimilarity as the **height** of the fusion;
+then compute the dissimilarities between the new cluster and the $m - 2$
+others.
+
+After $n - 1$ fusions all observations are in one cluster. The
+dissimilarity between two clusters $C$ and $C'$, written $d(C, C')$, is the
+**linkage**. This section uses **complete linkage**, the largest
+dissimilarity between a member of one and a member of the other:
+
+$$d(C, C') = \max_{i \in C,\, i' \in C'} d(x_i, x_{i'}),$$
+
+where
+
+- $C$ and $C'$ are two clusters, sets of observation indices.
+
+For two single observations it is their dissimilarity. The section on
+linkage defines three others.
+
+### Implementation
+
+The function below is the algorithm, written for a dissimilarity matrix `D`
+whose row names label the observations.
+
+```{r agglomerate}
+# Complete-linkage agglomeration: fuse the two closest clusters until one
+# is left, recording each fusion and its height.
+agglomerate <- function(D) {
+  clusters <- as.list(rownames(D))
+  fusions <- NULL
+
+  while (length(clusters) > 1) {
+    pairs <- combn(length(clusters), 2)
+    linkage <- apply(pairs, 2, function(ab) {
+      max(D[clusters[[ab[1]]], clusters[[ab[2]]]])
+    })
+    best <- pairs[, which.min(linkage)]
+
+    fusion <- tibble(first = toString(clusters[[best[1]]]),
+                     second = toString(clusters[[best[2]]]),
+                     height = min(linkage))
+    fusions <- bind_rows(fusions, fusion)
+    clusters <- c(clusters[-best], list(unlist(clusters[best])))
+  }
+  fusions
+}
+```
+
+Applied to the eight states, its fusion heights agree with `hclust()`'s:
+
+```{r agglomerate-check}
+# The eight states, from scratch and with hclust().
+fusions_8 <- agglomerate(D_8)
+hc_8 <- hclust(as.dist(D_8), method = "complete")
+
+all.equal(fusions_8$height, hc_8$height)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r fusion-table}
+#| output: false
+# The fusion sequence, with the number of clusters left after each.
+fusion_table <- fusions_8 |>
+  mutate(Step = row_number(),
+         `Clusters left` = nrow(D_8) - Step,
+         .before = first) |>
+  rename(`Fused cluster` = first,
+         `With cluster` = second,
+         Height = height) |>
+  knitr::kable(digits = 2)
+
+# Step at which Iowa joins Vermont and North Dakota, and Iowa's
+# dissimilarity to each of them.
+iowa_step <- which(fusions_8$first == "IA" | fusions_8$second == "IA")
+iowa_d <- D_8["IA", c("VT", "ND")]
+```
+:::
+
+```{r fusion-table-show}
+#| echo: false
+fusion_table
+```
+
+At step `r iowa_step` Iowa joins the cluster of Vermont and North Dakota at
+height `r fmt(fusions_8$height[iowa_step])`, its dissimilarity to Vermont,
+not `r fmt(iowa_d[["ND"]])`, its dissimilarity to North Dakota: complete
+linkage takes the larger. The three groups of the dissimilarity matrix are
+complete after step `r nrow(D_8) - 3`, and the last two fusions join them, at
+heights `r and_list(fmt(tail(fusions_8$height, 2)))`.
+
+The dendrogram draws the table. Each fusion is a horizontal bar at its height,
+joining the two clusters it fuses; each state is a leaf at height 0.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r dendrogram-helpers}
+#| output: false
+# Leaves and the segments of an hclust tree, for ggplot. Clusters come
+# from cutting the tree into k clusters (none if k is NULL), numbered from
+# left to right; heights can replace the tree's own.
+dendrogram_data <- function(hc, k = NULL, heights = hc$height) {
+  n_leaves <- length(hc$order)
+  leaf_x <- match(seq_len(n_leaves), hc$order)
+
+  # Cluster of each observation, numbered left to right.
+  if (is.null(k)) {
+    cluster <- rep(NA_integer_, n_leaves)
+  } else {
+    cut <- cutree(hc, k = k)
+    left_to_right <- unique(cut[hc$order])
+    cluster <- match(cut, left_to_right)
+  }
+
+  # Position, height, members and cluster of each node.
+  node_x <- numeric(n_leaves - 1)
+  node_cluster <- integer(n_leaves - 1)
+  members <- vector("list", n_leaves - 1)
+  child <- function(id) {
+    if (id < 0) {
+      list(x = leaf_x[-id], y = 0, members = -id)
+    } else {
+      list(x = node_x[id], y = heights[id], members = members[[id]])
+    }
+  }
+  segments <- NULL
+  for (s in seq_len(n_leaves - 1)) {
+    a <- child(hc$merge[s, 1])
+    b <- child(hc$merge[s, 2])
+    members[[s]] <- c(a$members, b$members)
+    node_x[s] <- (a$x + b$x) / 2
+    node_cluster[s] <- unique(cluster[members[[s]]])[1]
+    if (length(unique(cluster[members[[s]]])) > 1) {
+      node_cluster[s] <- NA
+    }
+    cluster_a <- unique(cluster[a$members])
+    cluster_b <- unique(cluster[b$members])
+    piece <- tibble(x = c(a$x, b$x, a$x),
+                    xend = c(a$x, b$x, b$x),
+                    y = c(a$y, b$y, heights[s]),
+                    yend = c(heights[s], heights[s], heights[s]),
+                    cluster = c(if (length(cluster_a) == 1) cluster_a else NA,
+                                if (length(cluster_b) == 1) cluster_b else NA,
+                                node_cluster[s]))
+    segments <- bind_rows(segments, piece)
+  }
+
+  leaves <- tibble(x = leaf_x,
+                   label = hc$labels,
+                   cluster = cluster)
+  nodes <- tibble(x = node_x, y = heights)
+  list(segments = segments, leaves = leaves, nodes = nodes)
+}
+
+# Height between the fusions that leave k and k - 1 clusters, where a cut
+# gives k clusters.
+cut_height <- function(hc, k) {
+  sorted <- sort(hc$height, decreasing = TRUE)
+  (sorted[k - 1] + sorted[k]) / 2
+}
+
+# A dendrogram: branches colored by cluster below the cut, leaves marked
+# by color and shape, labels on the horizontal axis.
+dendrogram_plot <- function(hc, y_scale, k = NULL, heights = hc$height,
+                            cut = NULL, label_size = 9, label_angle = 90) {
+  dd <- dendrogram_data(hc, k = k, heights = heights)
+  colored <- filter(dd$segments, !is.na(cluster))
+  uncolored <- filter(dd$segments, is.na(cluster))
+  n_leaves <- nrow(dd$leaves)
+
+  plot <- ggplot() +
+    geom_segment(data = uncolored,
+                 aes(x = x, xend = xend, y = y, yend = yend),
+                 color = "grey30")
+  if (!is.null(cut)) {
+    plot <- plot +
+      geom_hline(yintercept = cut, linetype = "dashed", color = "grey30")
+  }
+  if (!is.null(k)) {
+    plot <- plot +
+      geom_segment(data = colored,
+                   aes(x = x, xend = xend, y = y, yend = yend,
+                       color = factor(cluster)),
+                   linewidth = 0.7,
+                   show.legend = FALSE) +
+      geom_point(data = dd$leaves,
+                 aes(x = x, y = 0,
+                     color = factor(cluster),
+                     shape = factor(cluster)),
+                 size = 2) +
+      scale_color_manual(values = cluster_colors) +
+      scale_shape_manual(values = cluster_shapes) +
+      labs(color = "Cluster", shape = "Cluster")
+  }
+  plot +
+    scale_x_continuous(breaks = dd$leaves$x,
+                       labels = dd$leaves$label,
+                       expand = expansion(add = 0.7)) +
+    y_scale +
+    labs(x = NULL) +
+    theme(panel.grid.major.x = element_blank(),
+          panel.grid.minor.x = element_blank(),
+          axis.text.x = element_text(size = label_size,
+                                     angle = label_angle,
+                                     hjust = if (label_angle == 0) 0.5 else 1,
+                                     vjust = 0.5),
+          legend.position = "inside",
+          legend.position.inside = c(0.99, 0.98),
+          legend.justification = c(1, 1),
+          legend.direction = "horizontal")
+}
+
+# Height axis for standardized features: majors every 1, minors midway.
+# The top is left free for the legend.
+height_scale <- scale_y_continuous(breaks = 0:7,
+                                   minor_breaks = seq(0.5, 6.5, by = 1),
+                                   limits = c(0, 7.3),
+                                   expand = expansion(mult = c(0.02, 0)))
+
+# The eight states' dendrogram, labeled by abbreviation.
+hc_8_plot <- dendrogram_plot(hc_8,
+                             height_scale,
+                             label_size = 10,
+                             label_angle = 0) +
+  geom_point(data = dendrogram_data(hc_8)$nodes,
+             aes(x = x, y = y),
+             size = 1.5) +
+  labs(y = "Height",
+       title = "Eight states, complete linkage")
+```
+:::
+
+```{r eight-dendrogram-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+hc_8_plot
+```
+
+The heights of the `r nrow(D_8) - 1` bars are the heights in the table, and
+the three groups of the dissimilarity matrix are the three branches joined by
+the last two bars.
+
+### All states
+
+`hclust()` takes the dissimilarities, as `dist()` returns them, and a linkage.
+For all `r n` states:
+
+```{r hclust}
+# Complete-linkage hierarchical clustering of the 50 standardized states.
+d_states <- dist(features)
+hc_complete <- hclust(d_states, method = "complete")
+
+hc_complete
+```
+
+The fitted object stores the $n - 1 = `r n - 1`$ fusions (`merge`), their
+heights (`height`), and the left-to-right order of the leaves (`order`).
+
+## Dendrogram
+
+### Height
+
+The dendrogram of the `r n` states, each labeled by its postal abbreviation:
+
+::: {.callout-note collapse="true"}
+### Code
+```{r full-dendrogram}
+#| output: false
+# State abbreviations as the labels of the 50-state tree.
+hc_complete$labels <- abb[hc_complete$labels]
+
+# The dendrogram without a cut.
+full_plot <- dendrogram_plot(hc_complete, height_scale) +
+  labs(y = "Height",
+       title = paste(n, "states, standardized, complete linkage"))
+
+# The last fusion height, the sizes of the two branches it joins, and the
+# share of fusions below height 2.
+top_height <- max(hc_complete$height)
+sizes_left_to_right <- function(hc, k) {
+  cut <- cutree(hc, k = k)
+  as.vector(table(cut)[unique(cut[hc$order])])
+}
+root_sizes <- sizes_left_to_right(hc_complete, 2)
+low_share <- mean(hc_complete$height < 2)
+```
+:::
+
+```{r full-dendrogram-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+full_plot
+```
+
+The height of a fusion is the linkage of the two clusters it joins; with
+complete linkage, every pair of states below a bar at height $h$ is within
+dissimilarity $h$ of each other. Of the $`r n - 1`$ fusions,
+`r pct(low_share, 0)` are below height 2, a Euclidean distance of 2 in
+standardized features. The last fusion, at height `r fmt(top_height)`, joins
+two branches of `r and_list(root_sizes)` states, from left to right.
+
+### Horizontal order
+
+The leaves have to be drawn in some order. Each fusion's two branches can be
+swapped without changing the tree, so there are $2^{n - 1}$ drawings of the
+same dendrogram, and the order of the leaves carries little information.
+`hclust()` puts the tighter branch, the one whose last fusion is lower, on
+the left, and orders two single observations by their position in the data.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r neighbors}
+#| output: false
+# Adjacent leaves and the height at which each pair fuses (the cophenetic
+# dissimilarity).
+fusion_height <- as.matrix(cophenetic(hc_complete))
+leaf_order <- hc_complete$order
+adjacent <- tibble(left = leaf_order[-n], right = leaf_order[-1]) |>
+  mutate(fused = fusion_height[cbind(left, right)],
+         dissimilarity = as.matrix(d_states)[cbind(left, right)])
+
+# The adjacent pair that fuses highest.
+misleading <- slice_max(adjacent, fused, n = 1)
+pair_names <- rownames(features)[c(misleading$left, misleading$right)]
+pair_abb <- abb[pair_names]
+pair_x <- match(c(misleading$left, misleading$right), leaf_order)
+
+# Pairs of states that fuse below the root although they are farther apart
+# than the adjacent pair.
+d_matrix <- as.matrix(d_states)
+upper <- upper.tri(d_matrix)
+n_farther_lower <- sum(d_matrix[upper] > misleading$dissimilarity &
+                         fusion_height[upper] < misleading$fused)
+
+# The prose says the pair fuses only at the root.
+stopifnot(misleading$fused == max(hc_complete$height))
+
+# The adjacent pair marked, with a dotted bar at the height they fuse.
+marked <- tibble(x = pair_x, y = 0)
+fuse_bar <- tibble(x = min(pair_x) - 3,
+                   xend = max(pair_x) + 3,
+                   y = misleading$fused)
+neighbors_plot <- full_plot +
+  geom_segment(data = fuse_bar,
+               aes(x = x, xend = xend, y = y, yend = y),
+               color = "#D55E00",
+               linetype = "dotted",
+               linewidth = 1) +
+  geom_point(data = marked,
+             aes(x = x, y = y),
+             color = "#D55E00",
+             shape = 17,
+             size = 3) +
+  annotate("label",
+           x = mean(pair_x),
+           y = misleading$fused - 0.6,
+           label = paste(and_list(pair_abb), "fuse here"),
+           color = "#D55E00",
+           size = 3.5)
+```
+:::
+
+```{r neighbors-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+neighbors_plot
+```
+
+`r pair_names[1]` (`r pair_abb[1]`) and `r pair_names[2]`
+(`r pair_abb[2]`), triangles, are side by side, but they fuse only at the
+root, height `r fmt(misleading$fused)`. Their dissimilarity is
+`r fmt(misleading$dissimilarity)`, and `r big(n_farther_lower)` pairs of
+states farther apart than that fuse lower. **Similarity is read on the
+vertical axis**: the height of the lowest bar that joins two observations,
+not their distance along the horizontal axis.
+
+### Cutting
+
+A horizontal line across the dendrogram at height $h$ cuts it into the
+branches that hang below it: each branch is a cluster. Between the fusion
+that leaves $K$ clusters and the one that leaves $K - 1$, every cut gives the
+same $K$ clusters. `cutree()` cuts at a number of clusters (`k`) or a height
+(`h`):
+
+```{r cutree}
+# Four clusters from the complete-linkage tree.
+cluster_4 <- cutree(hc_complete, k = 4)
+
+table(cluster_4)
+```
+
+`cutree()` numbers the clusters in the order their first member appears in
+the data, so Alabama's cluster is 1; the figures number them from left to
+right.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r cut-tabs}
+#| output: false
+# The same tree cut into 2, 3 and 4 clusters, a dashed line at each cut.
+cut_plot <- function(k) {
+  dendrogram_plot(hc_complete,
+                  height_scale,
+                  k = k,
+                  cut = cut_height(hc_complete, k)) +
+    labs(y = "Height",
+         title = paste(n, "states, standardized, complete linkage"))
+}
+cut_plots <- map(2:4, cut_plot)
+
+# Cluster sizes at each cut.
+sizes <- map(2:4, function(k) sizes_left_to_right(hc_complete, k))
+
+# Heights of the fusions that leave three and two clusters.
+sorted_heights <- sort(hc_complete$height, decreasing = TRUE)
+k3_window <- sorted_heights[2] - sorted_heights[3]
+```
+:::
+
+::: {.panel-tabset}
+#### K = 2
+```{r cut-2-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+cut_plots[[1]]
+```
+
+#### K = 3
+```{r cut-3-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+cut_plots[[2]]
+```
+
+#### K = 4
+```{r cut-4-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+cut_plots[[3]]
+```
+:::
+
+Moving the cut down from $K = 2$ to $K = 4$ splits one cluster at a time:
+each cluster at a lower cut lies inside one cluster at a higher cut. The
+clusterings are **nested**, because they come from one tree. The `r n`
+states fall into clusters of `r and_list(sizes[[1]])` at $K = 2$ and
+`r and_list(sizes[[3]])` at $K = 4$, from left to right. The fusions that
+leave three and two clusters are only `r fmt(k3_window)` apart in height, so
+the cuts that give $K = 3$ lie in a narrow band. The tree gives every $K$ at
+once, but does not say which $K$ to use; that is the subject of the next
+lecture.
+This lecture uses $K = 4$ for illustration.
+
+## Scale dependence
+
+The same complete-linkage clustering, with the four explanatory variables as
+recorded and with them standardized, each cut into four clusters. The third
+tab plots each state's assault arrests against its cluster under each
+version.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r scale-dependence}
+#| output: false
+# Complete linkage on the explanatory variables as recorded.
+hc_raw <- hclust(dist(arrests), method = "complete")
+hc_raw$labels <- abb[hc_raw$labels]
+
+# Height axis in the recorded units: majors every 50, minors midway.
+raw_height_scale <- scale_y_continuous(breaks = seq(0, 350, by = 50),
+                                       minor_breaks = seq(25, 325, by = 50),
+                                       limits = c(0, 350),
+                                       expand = expansion(mult = c(0.02, 0)))
+
+raw_plot <- dendrogram_plot(hc_raw,
+                            raw_height_scale,
+                            k = 4,
+                            cut = cut_height(hc_raw, 4)) +
+  labs(y = "Height (recorded units)",
+       title = paste(n, "states, unstandardized, complete linkage"))
+std_plot <- cut_plots[[3]]
+
+# Clusters numbered left to right, as in the dendrograms.
+left_to_right <- function(hc, k) {
+  cut <- cutree(hc, k = k)
+  match(cut, unique(cut[hc$order]))
+}
+version_levels <- c("Unstandardized", "Standardized")
+assault_clusters <- tibble(
+  Assault = rep(arrests$Assault, 2),
+  version = factor(rep(version_levels, each = n), levels = version_levels),
+  cluster = factor(c(left_to_right(hc_raw, 4),
+                     left_to_right(hc_complete, 4)))
+)
+assault_plot <- ggplot(assault_clusters,
+                       aes(x = cluster, y = Assault,
+                           color = cluster, shape = cluster)) +
+  geom_point(position = position_jitter(width = 0.15,
+                                        height = 0,
+                                        seed = seed),
+             size = 2) +
+  facet_wrap(~ version) +
+  scale_color_manual(values = cluster_colors) +
+  scale_shape_manual(values = cluster_shapes) +
+  scale_y_continuous(breaks = seq(0, 350, by = 50),
+                     minor_breaks = seq(25, 325, by = 50),
+                     limits = c(25, 350)) +
+  labs(x = "Cluster (left to right in the dendrogram)",
+       y = "Assault arrests per 100,000",
+       title = paste(n, "states, four clusters")) +
+  theme(legend.position = "none")
+
+# Assault ranges of the unstandardized clusters, in order of their minimum,
+# and whether they overlap.
+raw_ranges <- tapply(arrests$Assault, cutree(hc_raw, 4), range) |>
+  map(\(r) tibble(low = r[1], high = r[2])) |>
+  list_rbind() |>
+  arrange(low)
+raw_overlap <- any(raw_ranges$low[-1] <= raw_ranges$high[-4])
+
+# Agreement of the two four-cluster partitions.
+versions_table <- table(Unstandardized = cutree(hc_raw, 4),
+                        Standardized = cutree(hc_complete, 4))
+
+# Correlation of the distance between two states with their difference in
+# assault arrests: as recorded, and standardized.
+assault_cor <- cor(dist(arrests), dist(arrests$Assault))
+assault_cor_std <- cor(d_states, dist(arrests$Assault))
+```
+:::
+
+::: {.panel-tabset}
+#### Unstandardized
+```{r raw-dendrogram-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+raw_plot
+```
+
+#### Standardized
+```{r std-dendrogram-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+std_plot
+```
+
+#### Assault by cluster
+```{r assault-cluster-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+assault_plot
+```
+:::
+
+Unstandardized, the heights are in the recorded units, the last fusion at
+`r fmt(max(hc_raw$height), 1)`, and the four clusters are bands of assault
+arrests that `r if (raw_overlap) "barely overlap" else "do not overlap"`:
+`r and_list(paste0(raw_ranges$low, "&ndash;", raw_ranges$high))`. The
+distance between two states as recorded has correlation
+`r fmt(assault_cor, 3)` with their difference in assault arrests alone;
+between standardized features, `r fmt(assault_cor_std)`. Standardized, the
+clusters overlap in assault arrests, because murder, rape, and urban
+population now count as much. The two four-cluster partitions,
+unstandardized in the rows and standardized in the columns (cluster numbers
+are labels only):
+
+```{r versions-table}
+#| echo: false
+versions_table
+```
+
+The course uses the standardized clustering. The explanatory variables are
+in different units, and nothing about the question says that assault arrests
+should contribute
+`r big(round(variance_share[["Assault"]] / variance_share[["Murder"]]))`
+times as much to the squared distance as murder arrests, which is what their
+recorded variances imply. If the variables shared a unit in which their spreads
+were comparable, as three measurements in mm might, standardizing would be a
+choice too, and could inflate a feature that barely varies.
+
+## Linkage
+
+### Four linkages
+
+The eight states' dissimilarities again, between the cluster of Mississippi
+and North Carolina and the cluster of Florida, California, and Nevada, the
+two clusters fused at step `r nrow(D_8) - 2`:
+
+```{r linkage-pair}
+# Dissimilarities between two of the eight states' clusters.
+south <- c("MS", "NC")
+west <- c("FL", "CA", "NV")
+between <- D_8[south, west]
+round(between, 2)
+```
+
+Four linkages summarize such a block, or the clusters' features, by one
+number:
+
+- **Complete**: the largest dissimilarity,
+$d(C, C') = \max_{i \in C,\, i' \in C'} d(x_i, x_{i'})$.
+- **Single**: the smallest,
+$d(C, C') = \min_{i \in C,\, i' \in C'} d(x_i, x_{i'})$.
+- **Average**: the mean of all of them,
+$d(C, C') = \frac{1}{|C||C'|}\sum_{i \in C}\sum_{i' \in C'} d(x_i, x_{i'})$.
+- **Centroid**: the dissimilarity between the clusters' mean feature vectors,
+$d(C, C') = d\left(\bar x_C, \bar x_{C'}\right)$.
+
+Here
+
+- $|C|$ is the number of observations in cluster $C$, and
+- $\bar x_C = \frac{1}{|C|}\sum_{i \in C}x_i$ is the **centroid** of cluster
+$C$, the vector of its feature means, as in K-means clustering.
+
+```{r linkage-values}
+# The four linkages of the two clusters.
+centroid_south <- colMeans(features[names(abb)[match(south, abb)], ])
+centroid_west <- colMeans(features[names(abb)[match(west, abb)], ])
+pair_linkage <- c(complete = max(between),
+                  single = min(between),
+                  average = mean(between),
+                  centroid = sqrt(sum((centroid_south - centroid_west)^2)))
+round(pair_linkage, 2)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r linkage-pairs}
+#| output: false
+# The closest and the farthest pair across the two clusters.
+closest <- which(between == min(between), arr.ind = TRUE)
+farthest <- which(between == max(between), arr.ind = TRUE)
+closest_names <- names(abb)[match(c(south[closest[1]], west[closest[2]]),
+                                  abb)]
+farthest_names <- names(abb)[match(c(south[farthest[1]], west[farthest[2]]),
+                                   abb)]
+```
+:::
+
+The single linkage, `r fmt(pair_linkage[["single"]])`, is the dissimilarity
+between `r and_list(closest_names)`, the closest pair across the two
+clusters; the complete linkage, `r fmt(pair_linkage[["complete"]])`, is that
+between `r and_list(farthest_names)`, the farthest pair.
+Average and centroid linkage fall between.
+
+### Tree comparison
+
+The four linkages applied to the `r n` standardized states, each cut into four
+clusters. `hclust()`'s centroid method updates its dissimilarities correctly
+only when given squared Euclidean distances, so it receives
+`dist(features)^2` and its heights are squared distances between centroids;
+the figure plots their square roots, so all four tabs are in the same units.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r linkages}
+#| output: false
+# The four linkages on the standardized states; centroid on squared
+# distances.
+linkage_names <- c("Complete", "Single", "Average", "Centroid")
+hc_linkage <- list(
+  Complete = hc_complete,
+  Single = hclust(d_states, method = "single"),
+  Average = hclust(d_states, method = "average"),
+  Centroid = hclust(d_states^2, method = "centroid")
+)
+hc_linkage$Centroid$labels <- abb[hc_linkage$Centroid$labels]
+hc_linkage$Single$labels <- abb[hc_linkage$Single$labels]
+hc_linkage$Average$labels <- abb[hc_linkage$Average$labels]
+
+# Heights as Euclidean distances: the centroid heights are squared.
+linkage_heights <- map(hc_linkage, "height")
+linkage_heights$Centroid <- sqrt(linkage_heights$Centroid)
+
+# Check: the last centroid fusion is the distance between the centroids of
+# the two clusters it joins.
+last_two <- cutree(hc_linkage$Centroid, k = 2)
+centroids <- apply(features, 2, function(v) tapply(v, last_two, mean))
+last_check <- all.equal(sqrt(sum((centroids[1, ] - centroids[2, ])^2)),
+                        max(linkage_heights$Centroid))
+
+# Fusions lower than an earlier fusion (inversions), marked by circles.
+inversions <- which(diff(linkage_heights$Centroid) < 0) + 1
+centroid_nodes <- dendrogram_data(hc_linkage$Centroid,
+                                  heights = linkage_heights$Centroid)$nodes
+
+linkage_plot <- function(name) {
+  plot <- dendrogram_plot(hc_linkage[[name]],
+                          height_scale,
+                          k = 4,
+                          heights = linkage_heights[[name]]) +
+    labs(y = "Height",
+         title = paste(n, "states, standardized,",
+                       tolower(name), "linkage"))
+  if (name == "Centroid") {
+    plot <- plot +
+      geom_point(data = centroid_nodes[inversions, ],
+                 aes(x = x, y = y),
+                 shape = 1,
+                 size = 5,
+                 color = "#D55E00")
+  }
+  plot
+}
+linkage_plots <- map(linkage_names, linkage_plot)
+```
+:::
+
+::: {.panel-tabset}
+#### Complete
+```{r complete-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+linkage_plots[[1]]
+```
+
+#### Single
+```{r single-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+linkage_plots[[2]]
+```
+
+#### Average
+```{r average-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+linkage_plots[[3]]
+```
+
+#### Centroid
+```{r centroid-figure}
+#| echo: false
+#| fig-width: 9
+#| fig-height: 4.2
+linkage_plots[[4]]
+```
+:::
+
+The same dissimilarities give four different trees. Complete linkage fuses
+the last two clusters at `r fmt(max(linkage_heights$Complete))`, average
+linkage at `r fmt(max(linkage_heights$Average))`, and single linkage at
+`r fmt(max(linkage_heights$Single))`: a cluster's single linkage to another
+is never larger than its average or complete linkage.
+
+### Cluster sizes
+
+::: {.callout-note collapse="true"}
+### Code
+```{r linkage-sizes}
+#| output: false
+# Cluster sizes at K = 4 for each linkage, largest first.
+size_strings <- map_chr(hc_linkage, function(hc) {
+  toString(sort(as.vector(table(cutree(hc, k = 4))), decreasing = TRUE))
+})
+largest <- map_dbl(hc_linkage, function(hc) {
+  max(table(cutree(hc, k = 4)))
+})
+# States alone in a cluster of the average-linkage tree.
+average_cut <- cutree(hc_linkage$Average, k = 4)
+alone <- names(which(table(average_cut) == 1))
+average_alone <- rownames(features)[average_cut %in% alone]
+
+sizes_table <- tibble(Linkage = linkage_names,
+                      `Cluster sizes, K = 4` = size_strings,
+                      `Last fusion height` = map_dbl(linkage_heights, max)) |>
+  knitr::kable(digits = 2)
+```
+:::
+
+```{r sizes-table}
+#| echo: false
+sizes_table
+```
+
+Single linkage puts `r largest[["Single"]]` of the `r n` states in one
+cluster. Two clusters fuse when any one pair across them is close, so a
+cluster grows by adding the state nearest any of its members, one at a time:
+the long staircase in the Single tab, called **chaining**. The few states
+left out, far from all the others, are the last to join. Complete linkage,
+which needs every pair across two clusters to be close, gives more balanced
+clusters (`r size_strings[["Complete"]]`). Average linkage gives
+`r size_strings[["Average"]]`, with `r and_list(average_alone)` in a cluster
+of `r if (length(average_alone) == 1) "its own" else "their own"`.
+
+### Inversions
+
+In the Centroid tab, the circled fusions are lower than a fusion made before
+them: `r length(inversions)` **inversions**. Fusing $C$ and $C'$ puts the new
+centroid between $\bar x_C$ and $\bar x_{C'}$, and it can be closer to a third
+cluster's centroid than $\bar x_C$ and $\bar x_{C'}$ were to each other. The
+next fusion is then lower than the one before it, and the dendrogram's bars
+cross. A horizontal cut no longer gives a clustering for every height, which
+is one reason to prefer another linkage when a dendrogram is the goal.
+Complete,
+single, and average linkage never invert: the linkage of a fused cluster to
+any other is at least the smaller of its parts' linkages, which is at least
+the height just used.
+
+::: {.callout-note collapse="true"}
+### Beyond this course
+- **Ward's method** (`hclust(method = "ward.D2")`) fuses the two clusters
+whose fusion increases the total within-cluster variation of K-means
+clustering the least, so it is agglomeration aimed at the K-means objective.
+Its heights are not linkages of the kind above.
+- **Leaf order.** `hclust()` orders the leaves by the rule above. Methods such
+as optimal leaf ordering choose, among the $2^{n - 1}$ drawings, the one
+that puts the most similar leaves side by side; the tree and its clusters
+are unchanged.
+- **Divisive clustering** builds the tree from the top: start with one
+cluster and repeatedly split one in two (`cluster::diana()`). `cluster::agnes()`
+is another agglomerative implementation, with more diagnostics than
+`hclust()`.
+:::
+
+## K-means comparison
+
+### Nesting
+
+Hierarchical clustering assumes that the clusters are nested: the best four
+clusters are the best three, with one of them split. Nothing requires
+this of the data. K-means clustering fits each $K$ separately:
+
+```{r kmeans-nesting}
+# K-means with 3 and 4 clusters, 50 random starts each.
+set.seed(seed)
+km_3 <- kmeans(features, centers = 3, nstart = 50)
+set.seed(seed)
+km_4 <- kmeans(features, centers = 4, nstart = 50)
+
+table(K3 = km_3$cluster, K4 = km_4$cluster)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r kmeans-nesting-counts}
+#| output: false
+# K = 4 clusters drawing states from more than one K = 3 cluster.
+nest_table <- table(km_3$cluster, km_4$cluster)
+n_mixed <- sum(colSums(nest_table > 0) > 1)
+
+# States in a K = 4 cluster that came from a K = 3 cluster other than the
+# one most of that K = 4 cluster came from.
+main_source <- apply(nest_table, 2, which.max)
+from_main <- km_3$cluster == main_source[km_4$cluster]
+movers <- rownames(features)[!from_main]
+
+# The prose says the clusterings are not nested.
+stopifnot(n_mixed >= 1, length(movers) >= 1)
+```
+:::
+
+Rows are the K-means clusters with $K = 3$ and columns those with $K = 4$
+(the numbers are labels only). Of the four clusters at $K = 4$,
+`r if (n_mixed == 1) "one draws" else paste(n_mixed, "draw")` states from two
+clusters at $K = 3$: `r and_list(movers)`
+`r if (length(movers) == 1) "moves" else "move"` to a cluster built mostly
+from another $K = 3$ cluster. The K-means clusterings are nearly nested here,
+but `r if (length(movers) == 1) "one state breaks" else "a few states break"`
+the nesting, which K-means does not require and a cut tree cannot
+produce.
+
+### Agreement
+
+At $K = 4$, the complete-linkage clusters against the K-means clusters:
+
+```{r agreement}
+# Hierarchical (rows) against K-means (columns) at K = 4.
+agreement <- table(hierarchical = cluster_4, kmeans = km_4$cluster)
+agreement
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r agreement-count}
+#| output: false
+# States outside the largest cell of their hierarchical cluster's row.
+n_moved <- n - sum(apply(agreement, 1, max))
+
+# The count assumes each hierarchical cluster's largest cell is in a
+# different K-means cluster, and that it holds most of its states.
+row_max_column <- apply(agreement, 1, which.max)
+stopifnot(!anyDuplicated(row_max_column),
+          all(apply(agreement, 1, max) > rowSums(agreement) / 2))
+```
+:::
+
+Each hierarchical cluster has most of its states in its own K-means cluster;
+`r n_moved` of the `r n` states are elsewhere.
+
+### Within-cluster variation
+
+K-means clustering minimizes the total within-cluster variation
+$\sum_{k=1}^K W(C_k)$, defined in the previous lecture; it is twice the
+within-cluster sum of squares that `kmeans()` reports as `tot.withinss`. The
+figure plots it
+against $K$ for K-means and for the complete-linkage tree cut into $K$
+clusters.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r within}
+#| output: false
+# Total within-cluster variation, sum over clusters of W(C_k): twice the
+# sum of squared distances to the cluster means.
+total_W <- function(cluster) {
+  groups <- split(as.data.frame(features), cluster)
+  W <- map_dbl(groups, function(g) {
+    2 * sum(scale(g, scale = FALSE)^2)
+  })
+  sum(W)
+}
+
+# Both methods for K = 1 to 8; K-means with 50 starts, seed before each.
+K_grid <- 1:8
+kmeans_W <- map_dbl(K_grid, function(K) {
+  set.seed(seed)
+  total_W(kmeans(features, centers = K, nstart = 50)$cluster)
+})
+hier_W <- map_dbl(K_grid, function(K) {
+  total_W(cutree(hc_complete, k = K))
+})
+
+method_levels <- c("K-means", "Complete linkage, cut")
+within_data <- tibble(K = rep(K_grid, 2),
+                      W = c(kmeans_W, hier_W),
+                      method = factor(rep(method_levels, each = 8),
+                                      levels = method_levels))
+within_plot <- ggplot(within_data,
+                      aes(x = K, y = W,
+                          color = method, shape = method,
+                          linetype = method)) +
+  geom_line() +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = cluster_colors[c(2, 1)]) +
+  scale_x_continuous(breaks = K_grid, minor_breaks = NULL) +
+  scale_y_continuous(breaks = seq(0, 400, by = 50),
+                     minor_breaks = seq(25, 375, by = 50),
+                     limits = c(0, 400)) +
+  labs(x = "Number of clusters K",
+       y = "Total within-cluster variation",
+       color = NULL,
+       shape = NULL,
+       linetype = NULL,
+       title = paste(n, "states, standardized")) +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.98, 0.98),
+        legend.justification = c(1, 1))
+
+# Ratio of the cut tree's variation to K-means' at K = 2 to 8.
+W_ratio <- hier_W[-1] / kmeans_W[-1]
+
+# The prose says K-means is smaller at every K from 2 to 8.
+stopifnot(all(W_ratio > 1))
+```
+:::
+
+```{r within-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+within_plot
+```
+
+At every $K$ from 2 to `r max(K_grid)`, the cut tree's total within-cluster
+variation is larger than K-means', by `r pct(min(W_ratio) - 1, 0)` to
+`r pct(max(W_ratio) - 1, 0)` of K-means' value. The best partition into $K$
+clusters has the smallest within-cluster variation of any partition,
+including every cut of the tree; K-means searches for it and returns a local
+minimum. The tree minimizes nothing over
+all partitions: each fusion is the best available at its step, and a fusion
+is never undone. In exchange, the tree gives every $K$
+from one deterministic fit, nested, with no random starts.
+
+### Cost
+
+Agglomerative clustering starts from all $n(n - 1)/2$ dissimilarities:
+`r big(choose(n, 2))` for the states, but
+`r big(choose(1e5, 2))` for $n = 100{,}000$ observations, about
+`r round(choose(1e5, 2) * 8 / 1e9)` GB at 8 bytes each, and the time grows
+at least as fast. One K-means iteration computes $nK$ distances to the
+centroids, so K-means scales to far larger $n$.
+
+## Reporting
+
+### Cluster means
+
+A clustering is interpreted from what its clusters contain, in the units of
+the data. The table gives the size of each of the four complete-linkage
+clusters and the means of the explanatory variables as recorded, with the
+means over all `r n` states for reference.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r cluster-means}
+#| output: false
+# Clusters numbered left to right in the dendrogram, as in the figures.
+cluster_lr <- left_to_right(hc_complete, 4)
+
+# Size, means in the recorded units, and members of each cluster.
+cluster_summary <- arrests |>
+  mutate(cluster = as.character(cluster_lr),
+         abb = abb[rownames(arrests)]) |>
+  group_by(cluster) |>
+  summarize(States = n(),
+            across(Murder:Rape, mean),
+            Members = paste(sort(abb), collapse = ", "))
+overall <- arrests |>
+  summarize(cluster = "All",
+            States = n(),
+            across(Murder:Rape, mean),
+            Members = "")
+means_table <- bind_rows(cluster_summary, overall) |>
+  rename(Cluster = cluster) |>
+  knitr::kable(digits = 1)
+
+# The clusters the prose describes: highest murder rate, most urban,
+# lowest assault rate, and the remaining one.
+means <- cluster_summary
+crimes <- c("Murder", "Assault", "Rape")
+top_murder <- means$cluster[which.max(means$Murder)]
+top_urban <- means$cluster[which.max(means$UrbanPop)]
+low_crime <- means$cluster[which.min(means$Assault)]
+remaining <- setdiff(means$cluster, c(top_murder, top_urban, low_crime))
+get_mean <- function(k, variable) {
+  means[[variable]][means$cluster == k]
+}
+overall_mean <- colMeans(arrests)
+
+# The prose's claims, checked: four different clusters; the murder cluster
+# below the mean in urban population; the urban cluster highest on rape;
+# the low-assault cluster lowest on every crime; the remaining cluster
+# between the low-assault cluster and the overall means on every crime.
+low_on_all <- map_lgl(crimes, function(v) {
+  get_mean(low_crime, v) == min(means[[v]])
+})
+between_on_all <- map_lgl(crimes, function(v) {
+  get_mean(remaining, v) > get_mean(low_crime, v) &&
+    get_mean(remaining, v) < overall_mean[[v]]
+})
+stopifnot(length(remaining) == 1,
+          get_mean(top_murder, "UrbanPop") < overall_mean[["UrbanPop"]],
+          top_urban == means$cluster[which.max(means$Rape)],
+          all(low_on_all),
+          all(between_on_all),
+          abs(get_mean(top_urban, "Assault") /
+                get_mean(top_murder, "Assault") - 1) < 0.1)
+
+# The height range over which a cut gives four clusters.
+four_range <- sort(hc_complete$height, decreasing = TRUE)[4:3]
+```
+:::
+
+```{r means-table}
+#| echo: false
+means_table
+```
+
+Cluster `r top_murder` has the highest murder rate,
+`r fmt(get_mean(top_murder, "Murder"), 1)` per 100,000 against
+`r fmt(overall_mean[["Murder"]], 1)` over all states, and a below-average
+urban population, `r fmt(get_mean(top_murder, "UrbanPop"), 0)`% against
+`r fmt(overall_mean[["UrbanPop"]], 0)`%. Cluster `r top_urban` is the most
+urban, `r fmt(get_mean(top_urban, "UrbanPop"), 0)`%, with the highest rape
+arrest rate, `r fmt(get_mean(top_urban, "Rape"), 1)` against
+`r fmt(overall_mean[["Rape"]], 1)`, and an assault rate close to cluster
+`r top_murder`'s. Cluster `r low_crime` has the lowest rates of all three
+crimes, among them `r fmt(get_mean(low_crime, "Assault"), 0)` assault
+arrests per 100,000 against `r fmt(overall_mean[["Assault"]], 0)`. Cluster
+`r remaining`, the largest, lies between cluster `r low_crime` and the
+overall means on all three crimes.
+
+### Checklist
+
+A clustering's result depends on choices made before any fusion, so a report
+states them along with the result:
+
+- the observations and the explanatory variables, and how the features were
+made from them (here, standardized);
+- the dissimilarity (Euclidean) and the linkage (complete);
+- the dendrogram, with the cut drawn on it;
+- the number of clusters and the cut height (here $K = 4$, any height from
+`r fmt(four_range[1])` to `r fmt(four_range[2])`), and how $K$ was chosen;
+- the size of each cluster and its means in the units of the data, as in the
+table; and
+- whether the clusters hold up under other reasonable choices: another
+linkage, K-means, or a subset of the observations.
+
+The last point is the subject of the next lecture.
+
+## Conclusion
+
+Hierarchical clustering does not ask for the number of clusters. The
+agglomerative algorithm starts with each observation in its own cluster,
+repeatedly fuses the two clusters with the smallest linkage, and records
+each fusion's height; after $n - 1$ fusions the dendrogram holds a clustering
+for every $K$. Cutting the tree at a height gives the clusters below the cut,
+and cuts at different heights give nested clusterings. Similarity is read
+from the height at which two observations fuse, not from how close they are
+drawn.
+
+The result depends on two choices. The dissimilarity between observations,
+usually Euclidean distance on standardized features, decides what "alike"
+means: unstandardized, the explanatory variable with the largest variance
+dominates. The linkage decides how dissimilarities between observations
+become dissimilarities between clusters: complete linkage gives compact,
+balanced clusters, single linkage chains, average linkage falls between, and
+centroid linkage can invert.
+
+Against K-means clustering, a cut tree has at least the within-cluster
+variation of the best partition into the same number of clusters, and in
+practice usually more than K-means finds, because it is built one greedy
+fusion at a time and assumes the clusters are nested. It also needs all
+$n(n - 1)/2$ dissimilarities. In return it gives every $K$ from one
+deterministic fit. A clustering is reported with its dissimilarity, linkage,
+cut, cluster sizes, and cluster means in the units of the data.
+
+The next lecture, clustering in practice, takes up the questions this one
+left open: how to choose the number of clusters, and how to check that a
+clustering is stable and agrees with structure known from outside the data.

@@ -173,6 +173,26 @@ read consistently with the notes:
   learned vector for a word, whose length is the number of hidden units
   $K$. The novels are training novels, one validation novel (tuning only)
   and one test novel (used once).
+- In clustering there is **no response**, so there is no training/test split
+  and no test error; each observation has only its features (the
+  standardized explanatory variables, $x_{ij} = (v_{ij} - \bar v_j)/s_j$ with
+  $v_{ij}$ the recorded value; the third clustering lecture writes
+  $\text{sd}_j$, since $s_i$ is the silhouette width there). $K$ is the
+  number of **clusters** $C_1, \ldots, C_K$, sets of observation indices
+  that partition $\{1, \ldots, n\}$ (the same letter as the classes of
+  discriminant analysis and the neighbors of KNN). The **centroid**
+  $\bar x_{C_k}$ is the vector of a cluster's feature means. The
+  **within-cluster variation** $W(C_k)$ is the sum of squared distances over
+  ordered pairs in $C_k$ divided by $|C_k|$, and the **within-cluster sum of
+  squares** is $\text{WSS} = \frac12\sum_kW(C_k) = \sum_k\sum_{i \in
+  C_k}\|x_i - \bar x_{C_k}\|^2$, `kmeans()`'s `tot.withinss`. A
+  **dissimilarity** $d(x_i, x_{i'})$ is between observations and a
+  **linkage** $d(C, C')$ between clusters (complete, single, average,
+  centroid). Hierarchical clustering draws a **dendrogram**; two clusters
+  **fuse** at a **height**, observations are its **leaves**, and a **cut**
+  gives nested clusterings. The **silhouette width** is $s_i$ (average
+  $\bar s$), and two partitions are compared by the **adjusted Rand index**
+  (ARI). Values computed from the data are estimates, never "coefficients".
 - Double subscripts take no comma: $X_{i1}$, not $X_{i,1}$.
 - Expectation and variance take square brackets: $E[Y]$, $Var[\epsilon]$, and
   the square goes inside: $E[(Y - \hat f(X))^2]$, not $E(Y-\hat f(X))^2$.
@@ -214,21 +234,22 @@ material" and you can draw only from those chapters.
   is optional reading and not assessed), regularization (6.1-6.2) and
   dimension reduction (6.3-6.4).
 - **Final exam** (finals week; not cumulative): covers only the material
-  taught after Exam 2, chapters 27-32 below (Decision Trees, Random Forests,
-  Boosting, Maximal Margin Classifier, Support Vector Classifier, Support
-  Vector Machines) and the clustering chapters when they are listed below.
+  taught after Exam 2, chapters 27-35 below, from Decision Trees through
+  Clustering in Practice (Decision Trees, Random Forests, Boosting, Maximal
+  Margin Classifier, Support Vector Classifier, Support Vector Machines,
+  K-Means Clustering, Hierarchical Clustering, Clustering in Practice).
   "Quiz me on the final" draws only on those chapters; chapters 1-26 belong
   to Exam 1 and Exam 2 and are not on the final.
-- **Not taught in Fall 2026**: chapters 33-35 below (Single-Layer, Fitting and
+- **Not taught in Fall 2026**: chapters 36-38 below (Single-Layer, Fitting and
   Multilayer Neural Networks), whose headings end "(Not taught in Fall 2026)",
   are written but are not part of the Fall 2026 course and are on no exam.
   Leave them out of "quiz me on the final" and never write exam-style
   questions on them; do explain and discuss them when a student asks.
-- **Not examined**: chapters 36 and 37 below (Deep Learning, Large Language
+- **Not examined**: chapters 39 and 40 below (Deep Learning, Large Language
   Models), whose headings end "(Not examined)", may be introduced in the last
   week of classes and are on no exam. Never write exam-style or quiz
   questions on them, and leave them out of "quiz me on the final"; do
-  explain and discuss them when a student asks. Chapter 37 is the last
+  explain and discuss them when a student asks. Chapter 40 is the last
   lecture of the course. If a student asks about material that is not
   listed below, say so and quiz only on what is.
 
@@ -1652,7 +1673,180 @@ loss). A `Beyond this course` callout (the dual and the
 Karush-Kuhn-Tucker conditions, Mercer's condition and other kernels,
 one-class SVMs, Platt scaling, SVM regression) is not assessed.
 
-### 33. Single-Layer Neural Networks (Not taught in Fall 2026)
+### 33. K-Means Clustering (Final exam)
+<https://jarad.github.io/DS3030/12-unsupervised/10-k-means-clustering.html>
+
+The first of the clustering lectures (ISLR2 12.4.1), on `datasets::faithful`:
+eruptions of the Old Faithful geyser, with two explanatory variables in
+minutes, the eruption's duration (`eruptions`) and the waiting time to the
+next eruption (`waiting`); the raw plot shows two groups, short and long
+eruptions. Clustering is unsupervised: there is no response, so no test
+error, no training/test split and no cross-validation of a prediction; $K$
+is the number of clusters (in earlier chapters the number of classes or of
+neighbors). Students define the Euclidean distance $d(x_i, x_{i'}) =
+\|x_i - x_{i'}\|$ as a dissimilarity and explain why the features are the
+standardized explanatory variables, $x_{ij} = (v_{ij} - \bar v_j)/s_j$: in
+minutes, waiting time dominates every distance (shown by an eruption's
+nearest neighbors in minutes and standardized), and whether to standardize
+is a judgment about what "similar" means. Figures stay in minutes with one
+standard deviation of each variable drawn the same length. Clusters
+$C_1, \ldots, C_K$ partition the observations; the within-cluster variation
+is $W(C_k) = \frac{1}{|C_k|}\sum_{i, i' \in C_k}\sum_j(x_{ij} - x_{i'j})^2$
+and the K-means problem minimizes $\sum_kW(C_k)$. Students derive that
+$W(C_k) = 2\sum_{i \in C_k}\|x_i - \bar x_{C_k}\|^2$, with the centroid
+$\bar x_{C_k}$ the vector of cluster means $\bar x_{kj}$, so the problem
+minimizes the within-cluster sum of squares $\text{WSS} =
+\frac12\sum_kW(C_k)$ (`kmeans()`'s `tot.withinss`); and explain why trying
+every partition is impossible (a little under $K^n/K!$ partitions). The K-means
+(Lloyd's) algorithm: start from $K$ distinct random observations as
+centroids $m_k$, assign each observation to its nearest centroid, replace
+each centroid by its cluster's mean, and repeat until no assignment changes
+(ISLR2 starts from random assignments instead); implemented from scratch in
+a few lines of R and shown round by round. With $Q(C, m) =
+\sum_k\sum_{i \in C_k}\|x_i - m_k\|^2$, students prove that neither the
+update step (a mean minimizes a sum of squared distances) nor the assign
+step can increase $Q$, so WSS never increases and the algorithm stops at a
+local optimum that depends on the random start; with several clusters,
+different starts stop at different partitions, so `kmeans(x, centers = K,
+nstart = )` keeps the best of many starts, with `set.seed()` for
+reproducibility. Fitting with `kmeans()` and interpreting the centroids
+(converted back to minutes) and cluster sizes in the units of the data;
+cluster numbers are arbitrary labels; the centroids describe the data and
+carry no standard errors. WSS falls with every added cluster (it is 0 at
+$K = n$), so it cannot choose $K$; an elbow is a
+judgment, and choosing $K$ is left to the third lecture. Connections:
+students derive that the boundary between two clusters is the perpendicular
+bisector of their centroids, so K-means divides the feature space into
+convex Voronoi cells; K-means is maximum likelihood for $X_i
+\stackrel{ind}{\sim} N_p(\mu_k, \sigma^2\mathbf{I})$ for $i \in C_k$ with
+the clusters unknown (hard assignment), which is LDA with a common
+spherical covariance and no labels and no prior probabilities (unequal
+priors would move LDA's boundary). Limitations: unequal spread or size
+(boundaries are bisectors regardless), non-convex or elongated groups (cut
+into pieces), and outliers (a centroid is a mean; a mistyped value pulls a
+centroid and changes the standardization). A `Beyond this course` callout
+(K-means++, `kmeans()`'s default Hartigan-Wong algorithm, K-medoids,
+Gaussian mixtures and the EM algorithm) is mentioned but not assessed.
+
+### 34. Hierarchical Clustering (Final exam)
+<https://jarad.github.io/DS3030/12-unsupervised/20-hierarchical-clustering.html>
+
+The second of the clustering lectures (ISLR2 12.4.2), on
+`datasets::USArrests`: for each US state in 1973, arrests per 100,000 for
+`Murder`, `Assault` and `Rape` and the percent urban population
+(`UrbanPop`); the observations are states, the variables have very
+different spreads, and the scatterplots show no clearly separated groups.
+There is still no response and no training/test split. Dissimilarity:
+Euclidean distance (not squared, as `dist()` and `hclust()` use it);
+students show that a feature's share of the average squared distance is its
+share of the total variance (with $\bar x_{\cdot j}$ the mean over
+observations), so unstandardized the variable with the largest variance
+(assault) dominates, and the features are the standardized explanatory
+variables. Correlation-based dissimilarity $1 - r(x_i, x_{i'})$, with
+$\bar x_{i\cdot}$ the mean of an observation's features, compares the shape
+of profiles rather than their level and suits features on a common scale.
+Agglomerative clustering: start with $n$ singleton clusters, repeatedly fuse
+the two clusters with the smallest linkage $d(C, C')$ and record that
+linkage as the fusion's height, until one cluster remains after $n - 1$
+fusions; students carry this out by hand with complete linkage on a small
+dissimilarity matrix (eight states), check it against a short R
+implementation and `hclust()`. The dendrogram: each fusion a horizontal bar
+at its height, leaves at height 0; similarity is read from the height of the
+lowest bar joining two observations, not from horizontal proximity (the
+$2^{n-1}$ drawings of one tree put leaves side by side that fuse only at the
+root). Cutting the tree at a height gives the clusters below the cut
+(`cutree(k = )` or `cutree(h = )`, numbering clusters in data order), and
+cuts at different heights give nested clusterings; the tree does not say
+which $K$ to use. Scale dependence: unstandardized, the clusters are bands of
+assault arrests. Linkages: complete (largest dissimilarity between members),
+single (smallest), average (mean), and centroid (dissimilarity between the
+centroids $\bar x_C$); single linkage chains (one large cluster grown a
+state at a time, outlying states left alone), complete gives balanced
+compact clusters, average falls between, and centroid linkage can produce
+inversions (a fusion lower than an earlier one), which complete, single and
+average linkage cannot. `hclust(method = "centroid")` needs squared
+distances (`dist()^2`), and its heights are plotted as square roots.
+Comparison with K-means: a cut tree's clusterings are nested, K-means fits
+each $K$ separately and need not be; at the same $K$ the two largely agree;
+a cut tree's total within-cluster variation $\sum_kW(C_k)$ (twice
+`tot.withinss`) is at least that of the best partition and in practice
+usually larger than K-means', because fusions are greedy and never undone;
+in return the tree gives every $K$ from one deterministic fit, but costs all
+$n(n-1)/2$ dissimilarities, where a K-means iteration needs $nK$ distances.
+Reporting a clustering by its features and scaling, dissimilarity, linkage,
+dendrogram with the cut, $K$ and cut height and how $K$ was chosen, cluster
+sizes and cluster means in the units of the data, and whether the clusters
+hold up under other choices. A `Beyond this course` callout (Ward's method,
+optimal leaf ordering, divisive clustering and `cluster::diana()`,
+`cluster::agnes()`) is mentioned but not assessed.
+
+### 35. Clustering in Practice (Final exam)
+<https://jarad.github.io/DS3030/12-unsupervised/30-clustering-in-practice.html>
+
+The last of the clustering lectures (ISLR2 12.4.3 and the clustering part
+of the Chapter 12 lab), on `modeldata::scat`: scats (animal feces) collected
+in coastal California, with the species (bobcat, coyote or gray fox)
+identified by DNA and hidden from every clustering. Six measurements
+(`Length`, `Diameter`, `Mass` as its base-10 logarithm, `d13C`, `d15N`,
+`CN`) are standardized; scats missing any of them are dropped (complete
+cases), which is not neutral (the dropped scats are mostly gray foxes, so the
+complete cases under-represent the gray foxes with the highest
+carbon-to-nitrogen ratios), something a report must state.
+Plotted on the first two principal component scores, the clearest group is
+not a species but a high-isotope coyote cluster. Researcher degrees of
+freedom: every clustering rests on four decisions (features and their
+scaling, dissimilarity, algorithm and linkage, number of clusters $K$),
+none settled by a test error; changing one at a time from a reference
+clustering (K-means, $K = 3$, standardized features, $K$ chosen from the
+outside knowledge of three species) moves the partition. The adjusted Rand
+index compares two partitions $C_1, \ldots, C_K$ and $C'_1, \ldots,
+C'_{K'}$ through pairs of observations: from the table $n_{kl}$ with totals
+$n_{k\cdot}$, $n_{\cdot l}$, the expected pairs together by chance
+$E_{\text{pairs}}$ and $\text{ARI} = [\sum_{k,l}\binom{n_{kl}}{2} -
+E_{\text{pairs}}]/(\frac12[\sum_k\binom{n_{k\cdot}}{2} +
+\sum_l\binom{n_{\cdot l}}{2}] - E_{\text{pairs}})$; students compute it from
+the formula (1 for identical partitions up to labels, near 0 for chance
+agreement, possibly negative; unlike the unadjusted Rand index) and with a
+few lines of R. Choosing $K$: WSS never increases with $K$ (students explain
+why), so it cannot choose $K$ by itself, and an elbow is a judgment. The
+silhouette width $s_i = (b_i - a_i)/\max(a_i, b_i)$, with $a_i$ the mean
+dissimilarity to the rest of $i$'s cluster and $b_i$ the smallest mean
+dissimilarity to another cluster (0 for a singleton), lies in $[-1, 1]$;
+students compute it by hand and with `cluster::silhouette()`, read a
+silhouette plot, and use the average silhouette width $\bar s$ to compare
+values of $K$, with Kaufman and Rousseeuw's rule of thumb for weak or no
+substantial structure. Stability: recluster $B$ subsamples of 80% of the
+observations drawn without replacement (bootstrap duplicates would sit at
+dissimilarity 0) and compare each with the original clustering of the same
+observations by the ARI, shown as violins against $K$; unstable clusters
+should not be reported, and stability is necessary, not sufficient.
+Validation: internal (WSS, silhouette, stability; from the features alone)
+versus external (against labels recorded independently, here the species;
+rarely possible, since clustering is used when there are no labels); on the
+scats no clustering recovers the species well. Permuted data (each feature
+permuted separately, destroying associations but keeping each distribution)
+show that an algorithm returns $K$ clusters whether or not the data contain
+any and give a baseline for internal criteria: the permuted data can score
+about as high on silhouette and can be stable. Principal component scores as
+features: with $z_i = \boldsymbol{\Phi}^\top x_i$ and $\boldsymbol{\Phi}$
+orthogonal, students show that all $p$ scores preserve every Euclidean
+distance (the same clustering), while the first $M < p$ scores drop the
+low-variance directions and change the partition, one more feature
+decision. Clustering versus classification: LDA fit to the same scats with
+the species (leave-one-out error rate) against K-means with each cluster
+labeled by its most common species (a resubstitution error that favors
+K-means) and the always-most-common baseline; a classifier predicts known
+labels, a clustering describes groups in the features. Reporting checklist:
+features and missing values, scaling, dissimilarity, algorithm (random
+starts, seed), $K$ and how it was chosen, stability, and what was and was
+not validated; a clustering is a description, not a discovery of natural
+kinds, which matters when the observations are people. A `Beyond this
+course` callout on choosing $K$ (the gap statistic and `cluster::clusGap()`,
+other internal indices) and another (model-based clustering with `mclust`,
+DBSCAN, consensus clustering, imputing missing values) are mentioned but not
+assessed.
+
+### 36. Single-Layer Neural Networks (Not taught in Fall 2026)
 <https://jarad.github.io/DS3030/10-deep-learning/10-single-layer-neural-networks.html>
 
 The first of the neural network lectures (ISLR2 10.1), on
@@ -1715,7 +1909,7 @@ random starts. A `Beyond this course` callout (the universal approximation
 theorem, projection pursuit regression, skip-layer connections alongside
 hidden units, leaky ReLU and GELU) is not assessed.
 
-### 34. Fitting Neural Networks (Not taught in Fall 2026)
+### 37. Fitting Neural Networks (Not taught in Fall 2026)
 <https://jarad.github.io/DS3030/10-deep-learning/20-fitting-neural-networks.html>
 
 How a network's weights are estimated (ISLR2 10.7), on the same cells,
@@ -1778,7 +1972,7 @@ estimate of the chosen setting is optimistic. A `Beyond this course`
 callout (BFGS as a quasi-Newton method, momentum, Adam) and another
 (dropout) are not assessed.
 
-### 35. Multilayer Neural Networks (Not taught in Fall 2026)
+### 38. Multilayer Neural Networks (Not taught in Fall 2026)
 <https://jarad.github.io/DS3030/10-deep-learning/30-multilayer-neural-networks.html>
 
 Networks with more than one hidden layer and more than two classes (ISLR2
@@ -1841,7 +2035,7 @@ general). A `Beyond this course` callout (universal approximation and
 depth separation results) and another (scaled starting weights, batch
 normalization, residual connections) are not assessed.
 
-### 36. Deep Learning (Not examined)
+### 39. Deep Learning (Not examined)
 <https://jarad.github.io/DS3030/10-deep-learning/40-deep-learning.html>
 
 This lecture is not examined: do not write exam-style or quiz questions on
@@ -1884,7 +2078,7 @@ well. A `Beyond this course` callout (batch normalization, momentum and
 Adam, residual networks, LSTM networks, `torch` and PyTorch) is mentioned
 but not assessed.
 
-### 37. Large Language Models (Not examined)
+### 40. Large Language Models (Not examined)
 <https://jarad.github.io/DS3030/14-language-models/10-large-language-models.html>
 
 This lecture is not examined: do not write exam-style or quiz questions on
