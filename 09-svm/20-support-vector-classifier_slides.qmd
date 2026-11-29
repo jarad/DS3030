@@ -64,6 +64,7 @@ execute:
   - Cost and budget
 - Support vectors
   - Definition
+  - Support vector form
   - Refits
   - Support vector count
 - Cross-validation
@@ -81,11 +82,11 @@ execute:
 :::
 
 ::: notes
-Distilled from the chapter's six learning objectives: why the maximal margin classifier fails when the classes overlap, the optimization problem of the support vector classifier with slack variables epsilon_i and a budget C, and each of its constraints; classifying a training observation as outside the margin, inside the margin, or on the wrong side of the hyperplane from its slack, identifying the support vectors, and why the fitted hyperplane depends only on them; how the budget C sets the width of the margin and the number of support vectors, so trades bias against variance, and that C = 0 gives the maximal margin classifier; the penalty form that e1071::svm() solves, with tuning parameter cost, which solves the budget problem for a budget that never grows as cost grows, and why the features are standardized before a margin is measured; choosing cost by 10-fold cross-validation with e1071::tune(), and evaluating the chosen classifier by its test error rate and confusion matrix; and comparing its cross-validation and test error rates with those of logistic regression, LDA, QDA and a random forest, and why it has no log loss. The collapsed Code callouts, the cross-validation formula, the Sign rule, the sensitivity and specificity, and the Fit tab of the chapter's Slack estimates are not in the deck.
+Distilled from the chapter's six learning objectives: why the maximal margin classifier fails when the classes overlap, the optimization problem of the support vector classifier with slack variables epsilon_i and a budget C, and each of its constraints; classifying a training observation as outside the margin, inside the margin, or on the wrong side of the hyperplane from its slack, identifying the support vectors, writing f-hat as a weighted sum of inner products with the support vectors, and why the fitted hyperplane depends only on them; how the budget C sets the width of the margin and the number of support vectors, so trades bias against variance, and that C = 0 gives the maximal margin classifier; the penalty form that e1071::svm() solves, with tuning parameter cost, which solves the budget problem for a budget that never grows as cost grows, and why the features are standardized before a margin is measured; choosing cost by 10-fold cross-validation with e1071::tune(), and evaluating the chosen classifier by its test error rate and confusion matrix; and comparing its cross-validation and test error rates with those of logistic regression, LDA, QDA and a random forest, and why it has no log loss. The collapsed Code callouts, the cross-validation formula, the Sign rule, the sensitivity and specificity, and the Fit tab of the chapter's Slack estimates are not in the deck.
 
 This is the second of three lectures on support vector machines. It covers the support vector classifier, which keeps the flat boundary of the maximal margin classifier but lets some training observations fall inside the margin or on the wrong side of the hyperplane. The reading is ISLR2 Section 9.2.
 
-Timing: one 50-minute period on Wed 2026-11-18, the first minutes of which may go to finishing the maximal margin material from Monday. The core slides, the agenda and 19 content slides, come to 42.5 minutes, with no slack: the eight transitions are counted as zero minutes, so the core fills 50 minutes. The seven optional slides add 12.5 minutes, 55.0 in all. They are in the drop order, the first to drop first: Measures (1.5 minutes); Results (2.5) with Classifiers (1.5) and the Comparison transition (0), dropped together; Support vector count (1.5); Refits (1.5); Penalty form (2); and Estimates (2). Teach the core in the order of the deck and add the optional slides only if time is left; if time is short even without them, drop Standardization: fits (2 minutes) first. Agenda lines to skip when a slide is dropped: Measures under Comparison; Results and Classifiers under Comparison, and the item Comparison itself, when the group is dropped; Support vector count under Support vectors; Refits under Support vectors; Penalty form under Fitting; Estimates under Fitting. Standardization: fits has no agenda line. The next lecture covers support vector machines, which replace the flat boundary with a curved one by means of kernels.
+Timing: one 50-minute period on Wed 2026-11-18, the first minutes of which may go to finishing the maximal margin material from Monday. The core slides, the agenda and 20 content slides, come to 45.5 minutes, 4.5 short of 50: the eight transitions are counted as zero minutes. The eight optional slides add 14.5 minutes, 60.0 in all. They are in the drop order, the first to drop first: Measures (1.5 minutes); Results (2.5) with Classifiers (1.5) and the Comparison transition (0), dropped together; Support vector count (1.5); Refits (1.5); Support vector form: weights (2); Penalty form (2); and Estimates (2). Teach the core in the order of the deck and add the optional slides only if time is left; if time is short even without them, drop Standardization: fits (2 minutes) first. Agenda lines to skip when a slide is dropped: Measures under Comparison; Results and Classifiers under Comparison, and the item Comparison itself, when the group is dropped; Support vector count under Support vectors; Refits under Support vectors; Penalty form under Fitting; Estimates under Fitting. Support vector form: weights and Standardization: fits have no agenda line. The next lecture covers support vector machines, which replace the flat boundary with a curved one by means of kernels.
 :::
 
 # Cat sex
@@ -109,7 +110,7 @@ Question: can a cat's heart weight and body weight tell its sex, and if the two 
 :::
 
 ::: notes
-MASS::cats records the sex, heart weight in grams (Hwt), and body weight in kilograms (Bwt) of 144 adult domestic cats used in experiments with the heart drug digitalis (published by R. A. Fisher in 1947). The observations are cats; each sex is a class, and the two explanatory variables are the features, heart weight x_1 on the horizontal axis of the figures and body weight x_2 on the vertical axis. As in the previous lecture, the class is coded y_i = 1 for M, the second level of the factor, and y_i = -1 for F. The cats are split at random into training cats and test cats, two thirds for training: 96 training cats and 48 test cats. The test cats are used only at the end of the lecture. The training cats hold 31 females and 65 males. In the code, train is the 96 training cats and test the 48 test cats.
+MASS::cats records the sex, heart weight in grams (Hwt), and body weight in kilograms (Bwt) of 144 adult domestic cats used in experiments with the heart drug digitalis (published by R. A. Fisher in 1947). The observations are cats; each sex is a class, and the two explanatory variables are the features, heart weight x_1 on the horizontal axis of the figures and body weight x_2 on the vertical axis. As in the previous lecture, the class is coded y_i = 1 for M, the second level of the factor, and y_i = -1 for F. The cats are split at random into training cats and test cats, two thirds for training: 96 training cats and 48 test cats. The test cats play no part in fitting or in choosing cost. The training cats hold 31 females and 65 males. In the code, train is the 96 training cats and test the 48 test cats.
 :::
 
 ## Cat sex: plot
@@ -224,7 +225,7 @@ Number of Support Vectors:  58
 ```
 
 ::: notes
-The support vector classifier of the training cats in the figure is fit by svm() with kernel = "linear". cost = 1 is a starting value, chosen by cross-validation later. svm() standardizes the features by default, for the reason given on the Standardization slide. As in the previous lecture, tolerance tightens the solver's stopping rule so that the estimates are accurate to more digits than are printed. The printout gives the settings and the number of support vectors, 58, defined below. If the Penalty form slide is dropped, say: software solves the problem in a rescaled form, and svm() replaces the budget with a price on slack. It minimizes one half of the squared norm of w plus cost times the sum of the slacks, subject to the rescaled constraints, where cost > 0 is its tuning parameter, the price of one unit of slack. The cost is not the budget C, and it works in the opposite direction. A large cost makes slack expensive, so the fit buys a narrow margin with few violations, which is a small budget; a small cost makes slack cheap, which is a large budget. The Cost and budget slide gives the exact relation: a larger cost gives a budget no larger and a margin no wider.
+The support vector classifier of the training cats in the figure is fit by svm() with kernel = "linear". cost = 1 is a starting value, chosen by cross-validation later. svm() standardizes the features by default, for the reason given on the Standardization slide. As in the previous lecture, tolerance tightens the solver's stopping rule so that the estimates are accurate to more digits than are printed. The printout gives the settings and the number of support vectors, 58, defined below. If the Penalty form slide is dropped, say: software solves the problem in a rescaled form, and svm() replaces the budget with a price on slack. It minimizes one half of the squared norm of w plus cost times the sum of the slacks, subject to the rescaled constraints, where w = beta/M is the normal vector scaled so that the margin is 1 over the norm of w, and cost > 0 is its tuning parameter, the price of one unit of slack. The cost is not the budget C, and it works in the opposite direction. A large cost makes slack expensive, so the fit buys a narrow margin with few violations, which is a small budget; a small cost makes slack cheap, which is a large budget. The Cost and budget slide gives the exact relation: a larger cost gives a budget no larger and a margin no wider.
 :::
 
 ## Penalty form
@@ -344,7 +345,7 @@ $$
 :::
 
 ::: notes
-Each epsilon-hat_i is the smallest slack its constraint allows, the display, where y_i f-hat(x_i) over M-hat is observation i's distance from the hyperplane on its own side, in margins. The figure plots each training cat's slack against that distance, with the three kinds of observation shaded; f-hat is the fitted value, the signed distance from x to the hyperplane, and M-hat the margin, as in the previous lecture (on the standardized scale, M-hat = 0.64 standard deviations). If the Estimates slide is dropped, say: the unit-norm estimates are read from the svm() fit as in the previous lecture, beta-hat = w-hat over its norm and M-hat = 1 over the norm of w-hat, and the margin is 0.64 standard deviations. Of the 96 training cats, 41 are on or outside the margin (3 of them exactly on it) with epsilon-hat_i = 0, 33 are inside the margin on the correct side, and 22 are on the wrong side of the hyperplane, so the training error rate is 22.9%. The slacks lie on the line epsilon-hat_i = 1 - y_i f-hat(x_i) over M-hat to the left of 1 and at 0 to its right. They add to 54.55, the budget this fit uses. The cats in the shaded wrong-side band, with a negative distance, are both males and females; on the Support vectors figure they are the lighter males, below the solid line, and the heavier females, above it.
+Each epsilon-hat_i is the smallest slack its constraint allows, the display, where y_i f-hat(x_i) over M-hat is observation i's distance from the hyperplane on its own side, in margins. The figure plots each training cat's slack against that distance, with the three kinds of observation shaded; f-hat is the fitted value, the signed distance from x to the hyperplane, and M-hat the margin, as in the previous lecture (on the standardized scale, M-hat = 0.64 standard deviations). If the Estimates slide is dropped, say: w-hat is the fitted normal vector of the rescaled problem, read from the svm() fit as in the previous lecture, and the unit-norm estimates are beta-hat = w-hat over its norm and M-hat = 1 over the norm of w-hat, and the margin is 0.64 standard deviations. Of the 96 training cats, 41 are on or outside the margin (3 of them exactly on it) with epsilon-hat_i = 0, 33 are inside the margin on the correct side, and 22 are on the wrong side of the hyperplane, so the training error rate is 22.9%. The slacks lie on the line epsilon-hat_i = 1 - y_i f-hat(x_i) over M-hat to the left of 1 and at 0 to its right. They add to 54.55, the budget this fit uses. The cats in the shaded wrong-side band, with a negative distance, are both males and females.
 :::
 
 # Budget
@@ -417,7 +418,7 @@ The statement is the first bullet: svm()'s penalty form solves the budget proble
 # Support vectors
 
 ::: notes
-This part defines the support vectors of the support vector classifier and says what the fitted hyperplane depends on.
+This part defines the support vectors of the support vector classifier, writes the fitted value as a weighted sum over them, and says what the fitted hyperplane depends on.
 :::
 
 ## Support vectors
@@ -425,7 +426,7 @@ This part defines the support vectors of the support vector classifier and says 
 ![](../_freeze/09-svm/20-support-vector-classifier/figure-html/support-figure-1.png){height=560}
 
 ::: notes
-The figure is the fit with cost = 1 again (the cost = 1 tab of Budget), with its support vectors circled.
+The figure is the fit with cost = 1 again (the cost = 1 tab of Budget), with its support vectors circled. The cats on the wrong side of the hyperplane, in the shaded band of the Slack estimates figure, are the lighter males, below the solid line, and the heavier females, above it.
 :::
 
 ## Definition
@@ -439,6 +440,42 @@ The figure is the fit with cost = 1 again (the cost = 1 tab of Budget), with its
 
 ::: notes
 The support vectors of the support vector classifier are the training observations on the margin, inside it, or on the wrong side of the hyperplane: those with y_i f-hat(x_i) <= M-hat. This is wider than the previous lecture's definition, the observations on the margin only, which is the case with no slack. They are the circled cats, 58 of the 96: the 3 on the margin, with epsilon-hat_i = 0, and all 55 with epsilon-hat_i > 0. The fitted hyperplane depends on the training data only through the support vectors. An observation outside the margin has epsilon-hat_i = 0 and its constraint holds with room to spare, so deleting it, or moving it anywhere outside the margin, leaves the fit unchanged. If the Refits slide is dropped, say: refitting the standardized problem to the 58 support vectors alone, with the training cats' means and standard deviations, gives the same estimates to six decimal places; and the difference from the maximal margin classifier is how many support vectors there are. There, a handful of observations on the margin set the hyperplane; here every observation inside the margin or on the wrong side does, and a wider margin holds more of them.
+:::
+
+## Support vector form
+
+::: {style="font-size: 0.7em"}
+$\widehat w = \sum_{i \in \mathcal{S}}\widehat\alpha_i\tilde x_i$, so
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+\widehat f(x) = \frac{1}{\|\widehat w\|}\left(\widehat w_0 +
+\sum_{i \in \mathcal{S}}\widehat\alpha_i\langle\tilde x, \tilde x_i\rangle\right),
+\qquad
+\langle\tilde x, \tilde x_i\rangle = \sum_{j=1}^p \tilde x_j\tilde x_{ij},
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $\mathcal{S}$ — support vectors
+- $\widehat\alpha_i$ — weight of support vector $i$: positive for $y_i = 1$, negative for $y_i = -1$
+- $\tilde x_i$ — support vector $i$'s standardized features
+- $\tilde x$ — the point $x$, standardized
+- $\langle\tilde x, \tilde x_i\rangle$ — inner product of the two
+- $\widehat w_0$, $\|\widehat w\|$ — rescaled intercept, length of $\widehat w$
+:::
+
+::: notes
+svm() stores the fitted normal vector as a weighted sum of the support vectors, as in the previous lecture's Estimates: SV holds the support vectors' standardized features and coefs one weight per support vector. With the class M (coded y = 1) on the positive side, w-hat is the sum over the support vectors of alpha-hat_i x-tilde_i, and substituting it into f-hat(x) = beta-hat_0 + beta-hat transposed x-tilde, which is (w-hat_0 + w-hat transposed x-tilde) over the norm of w-hat, gives the display. The term in parentheses is svm()'s decision value at x. f-hat is a function of beta-hat and x, and beta-hat is built from the support vectors, so f-hat is too. S is the set of support vectors; alpha-hat_i is the weight of support vector i, positive for y_i = 1 and negative for y_i = -1 (svm()'s coefs, with the sign flipped when svm()'s decision values are positive for F); x-tilde_i is support vector i's standardized features, a row of SV; x-tilde is the point x standardized with the training means and standard deviations; the inner product of the two is the sum over j of x-tilde_j x-tilde_ij; w-hat_0 and the norm of w-hat are the rescaled intercept and the length of w-hat, as in the previous lecture's Estimates; w-hat is the fitted normal vector of the rescaled problem, w = beta/M, so that the margin is 1 over the norm of w-hat. The chapter shows two chunks that are not on slides: the weights of the first four support vectors with their sex and standardized features, and f-hat for the first three test cats three ways, from the sum over the support vectors, from beta-hat, and from predict()'s decision values divided by the norm of w-hat; the three columns agree. A new cat is classified by the sign of the sum, which needs only its inner products with the 58 support vectors. The next lecture's kernels replace that inner product. If the Support vector form: weights slide is dropped, say: the training cats outside the margin have weight 0, so they do not enter the sum at all, which is the concrete meaning of "the hyperplane depends only on the support vectors"; and the weights are positive for males and negative for females.
+:::
+
+## Support vector form: weights
+
+![](../_freeze/09-svm/20-support-vector-classifier/figure-html/weight-figure-1.png){height=480}
+
+::: notes
+The figure plots every training cat's weight, alpha-hat_i for a support vector and 0 for any other cat, against its distance on its own side in margins, y_i f-hat(x_i) over M-hat, with the three kinds of observation shaded as on the Slack estimates slide. The 38 training cats outside the margin, right of 1, have weight 0, so they do not enter the sum at all. That is the concrete meaning of "the hyperplane depends only on the support vectors"; the Refits slide, if taught, shows that deleting them does not change the fit either. The weights are positive for males and negative for females.
 :::
 
 ## Refits
@@ -622,13 +659,13 @@ The cross-validation error rates run from 22.9% to 27.1%, and the cross-validati
 
 - Overlapping classes need slack, bounded by a budget $C$
 - At most $C$ training observations are misclassified
-- The fit depends only on the support vectors
+- The fit depends only on the support vectors, through inner products
 - Small budget: low bias, high variance; large budget: the reverse
 - Larger `cost`: budget no larger, margin no wider; features standardized
 - `cost` by cross-validation; judged by the test error rate
 
 ::: notes
-When the classes overlap, no hyperplane separates them and the maximal margin classifier does not exist. The support vector classifier gives each observation a slack variable epsilon_i >= 0, requires y_i (beta_0 + beta transposed x_i) >= M(1 - epsilon_i) with the squared betas summing to 1, and maximizes the margin M subject to a budget, the sum of the epsilon_i being at most C. An observation with epsilon_i = 0 is on the correct side, on or outside the margin; one with 0 < epsilon_i <= 1 is inside the margin on the correct side; one with epsilon_i > 1 is on the wrong side of the hyperplane, so at most C training observations are misclassified. The support vectors are the observations on or inside the margin or on the wrong side, and the fitted hyperplane depends only on them. The budget is the tuning parameter: C = 0 gives the maximal margin classifier, a small C a narrow margin with few support vectors (low bias, high variance), and a large C a wide margin with many (low variance, more bias). A new observation is classified by the sign of f-hat(x*). e1071::svm() solves the equivalent penalty form, minimizing one half of the squared norm of w plus cost times the sum of the epsilon_i; a larger cost gives a budget no larger and a margin no wider, so cost and C move in opposite directions. Because a margin is a distance, svm() standardizes the features by default, which makes the fit independent of their units. e1071::tune() chooses cost by 10-fold cross-validation of the error rate, and the chosen classifier is judged by its test error rate and confusion matrix. If the Comparison slides were taught, add that the support vector classifier is compared with other classifiers by error rate, in cross-validation and on test cats, and that, unlike logistic regression, LDA, QDA and a random forest, it gives a class and no probability, so it has no log loss.
+When the classes overlap, no hyperplane separates them and the maximal margin classifier does not exist. The support vector classifier gives each observation a slack variable epsilon_i >= 0, requires y_i (beta_0 + beta transposed x_i) >= M(1 - epsilon_i) with the squared betas summing to 1, and maximizes the margin M subject to a budget, the sum of the epsilon_i being at most C. An observation with epsilon_i = 0 is on the correct side, on or outside the margin; one with 0 < epsilon_i <= 1 is inside the margin on the correct side; one with epsilon_i > 1 is on the wrong side of the hyperplane, so at most C training observations are misclassified. The support vectors are the observations on or inside the margin or on the wrong side, and the fitted hyperplane depends only on them. The fitted normal vector is a weighted sum of the support vectors, so f-hat(x) is the rescaled intercept plus a weighted sum of the inner products of x with the support vectors, divided by the norm of w-hat: every other observation has weight 0, and a new observation is classified by its inner products with the support vectors alone. The budget is the tuning parameter: C = 0 gives the maximal margin classifier, a small C a narrow margin with few support vectors (low bias, high variance), and a large C a wide margin with many (low variance, more bias). A new observation is classified by the sign of f-hat(x*). e1071::svm() solves the equivalent penalty form, minimizing one half of the squared norm of w plus cost times the sum of the epsilon_i; a larger cost gives a budget no larger and a margin no wider, so cost and C move in opposite directions. Because a margin is a distance, svm() standardizes the features by default, which makes the fit independent of their units. e1071::tune() chooses cost by 10-fold cross-validation of the error rate, and the chosen classifier is judged by its test error rate and confusion matrix. If the Comparison slides were taught, add that the support vector classifier is compared with other classifiers by error rate, in cross-validation and on test cats, and that, unlike logistic regression, LDA, QDA and a random forest, it gives a class and no probability, so it has no log loss.
 
-The next lecture covers support vector machines, which replace the flat boundary with a curved one by means of kernels, tune cost together with a kernel's own parameter, extend to more than two classes, and compare the support vector classifier's loss with that of logistic regression.
+The next lecture covers support vector machines, which replace the flat boundary with a curved one by replacing the inner product in that sum with a kernel, tune cost together with a kernel's own parameter, extend to more than two classes, and compare the support vector classifier's loss with that of logistic regression.
 :::

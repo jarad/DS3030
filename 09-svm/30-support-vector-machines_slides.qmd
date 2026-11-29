@@ -56,6 +56,7 @@ execute:
 ::: {.column width="28%"}
 - Kernels
   - Inner products
+  - Enlarged features
   - Kernel functions
   - Polynomial kernel
   - Radial kernel
@@ -76,11 +77,11 @@ execute:
 :::
 
 ::: notes
-Distilled from the chapter's six learning objectives: how a support vector classifier fit to polynomial features gives a curved boundary in the explanatory variables, and how fast the number of such features grows with the number of explanatory variables and the degree; that the classifier classifies a new observation through its inner products with the support vectors alone, the support vector machine as that classifier with a kernel K(x, x_i), and the linear, polynomial and radial kernels; the derivation that the polynomial kernel of degree 2 is the inner product of an enlarged set of features, and why the radial kernel is local and how its gamma trades bias against variance; choosing cost and gamma by 10-fold cross-validation over a two-dimensional grid with e1071::tune(), and evaluating the chosen support vector machine against the linear support vector classifier by test error rate and confusion matrix; the one-versus-one and one-versus-all approaches to more than two classes, and how svm() classifies by one-versus-one voting; and the hinge-loss-plus-penalty form of the support vector classifier and its comparison with the logistic regression loss. The agenda is in the order of the deck, which follows the chapter, and names every part and subsection the deck spends slides on, the optional ones included: if Feature count is dropped, skip that agenda line, and if Comparison is dropped, skip that line (Polynomial features: fit has no agenda line). The collapsed Code callouts and the Beyond this course callout are not in the deck; the chapter's three differences between the classifiers and the pairwise voting call and vote count are in the speaker notes only (of Logistic loss and of Pairwise voting).
+Distilled from the chapter's six learning objectives: how a support vector classifier fit to polynomial features gives a curved boundary in the explanatory variables, and how fast the number of such features grows with the number of explanatory variables and the degree; that a fitted classifier is a sum over its support vectors, written with inner products for the support vector classifier and with a kernel K(x, x_i) for the support vector machine, with the support vectors identified in a figure, and the linear, polynomial and radial kernels; the derivation that the inner product of the scaled degree-2 features can be computed from the original features, so that the polynomial kernel of degree 2 is the inner product of an enlarged set of features, why classifying a new observation with a kernel needs only K(x, x_i), not those features, and why the radial kernel is local and how its gamma trades bias against variance; choosing cost and gamma by 10-fold cross-validation over a two-dimensional grid with e1071::tune(), and evaluating the chosen support vector machine against the linear support vector classifier by test error rate and confusion matrix; the one-versus-one and one-versus-all approaches to more than two classes, and how svm() classifies by one-versus-one voting; and the hinge-loss-plus-penalty form of the support vector classifier and its comparison with the logistic regression loss. The agenda is in the order of the deck, which follows the chapter, and names every part and subsection the deck spends slides on, the optional ones included: if Feature count is dropped, skip that agenda line, and if Comparison is dropped, skip that line (Polynomial features: fit and Radial kernel: support vectors have no agenda line). The collapsed Code callouts and the Beyond this course callout are not in the deck; the chapter's three differences between the classifiers and the pairwise voting call and vote count are in the speaker notes only (of Logistic loss and of Pairwise voting).
 
 This is the last of three lectures on support vector machines. The previous two fit a flat boundary, a hyperplane, with a margin that the support vector classifier lets observations violate at a price cost. This lecture curves the boundary. The reading is ISLR2 Sections 9.3 to 9.5.
 
-Timing: one 50-minute period on Fri 2026-11-20. The core slides, the agenda and 21 content slides, come to about 45 minutes. The three optional slides add 4.5 minutes, 49.5 in all. They are in the drop order, the first to drop first: Comparison (2 minutes), Feature count (1) and Polynomial features: fit (1.5). Teach the core in the order of the deck and add the optional slides only if time is left; each slide's notes say what to say if it is dropped. The next lecture begins unsupervised learning with clustering.
+Timing: one 50-minute period on Fri 2026-11-20. The core slides, the agenda and 23 content slides, come to about 49 minutes. The four optional slides add 5.5 minutes, 54.5 in all. They are in the drop order, the first to drop first: Comparison (2 minutes), Feature count (1), Polynomial features: fit (1.5) and Radial kernel: support vectors (1). Teach the core in the order of the deck and add the optional slides only if time is left (with the core at 49 minutes, little is); each slide's notes say what to say if it is dropped. The next lecture begins unsupervised learning with clustering.
 :::
 
 # Sacramento homes
@@ -118,7 +119,7 @@ The training homes in the city of Sacramento form a block in the west of the are
 # Enlarged feature space
 
 ::: notes
-The tabs fit support vector classifiers to polynomial features of the two coordinates, of degree 1 (the coordinates themselves), 2 and 3. The next slide says what such a fit is, and Feature count, which is optional, says what it costs (if Feature count is dropped, skip that clause).
+The tabs fit support vector classifiers to polynomial features of the two coordinates, of degree 1 (the coordinates themselves), 2 and 3, and circle their support vectors. The next slide says what such a fit is, and Feature count, which is optional, says what it costs (if Feature count is dropped, skip that clause).
 :::
 
 ## Enlarged feature space
@@ -140,7 +141,7 @@ The tabs fit support vector classifiers to polynomial features of the two coordi
 :::
 
 ::: notes
-The tabs show support vector classifiers fit to polynomial features of the two coordinates, of degree 1 (the coordinates themselves), 2 and 3; the chapter's first tab, the training homes alone, is not repeated. Each shades the region classified Sacramento and draws the boundary f-hat(x) = 0. The degree-1 boundary is a line. The degree-2 fit's boundary is an ellipse around the city's block. Degree 3 adds the four cubic features, and the boundary becomes a cubic curve, which also gives Sacramento two regions at the edge of the plot, far from any home. This is the feature engineering of the regression lectures, with a hyperplane in place of least squares. The training error rates of the three fits, all with cost = 1, are 20.1%, 6.6% and 6.3%.
+The tabs show support vector classifiers fit to polynomial features of the two coordinates, of degree 1 (the coordinates themselves), 2 and 3; the chapter's first tab, the training homes alone, is not repeated. Each shades the region classified Sacramento, draws the boundary f-hat(x) = 0, and circles the support vectors (the legend's last entry). The degree-1 boundary is a line. The degree-2 fit's boundary is an ellipse around the city's block. Degree 3 adds the four cubic features, and the boundary becomes a cubic curve, which also gives Sacramento two regions at the edge of the plot, far from any home. This is the feature engineering of the regression lectures, with a hyperplane in place of least squares. The training error rates of the three fits, all with cost = 1, are 20.1%, 6.6% and 6.3%. The circled homes are the support vectors: 292, 153 and 143 of the 621 training homes for degrees 1, 2 and 3. The line leaves many homes of both classes inside the margin or on the wrong side, along its whole length; the curved boundaries follow the city's block, and the support vectors are the homes near its edge. The Degree 1 fit's 292 support vectors are the terms of the sum on Inner products: check.
 :::
 
 ## Polynomial features
@@ -210,26 +211,107 @@ The number of features q, the binomial coefficient p + d choose d, minus 1 (p is
 # Kernels
 
 ::: notes
-The data are the training homes of the first figure. The question is how to get a curved boundary like those in the tabs without listing the enlarged features.
+The data are the training homes of the first figure. The question is how to classify with a curved boundary like those in the tabs above without computing the enlarged features of each new observation.
 :::
 
 ## Inner products
 
+::: {style="font-size: 0.7em"}
+Recall the support vector form, on the rescaled scale of `svm()`'s decision values:
+:::
+
 ::: {style="font-size: 0.8em"}
 $$
-\widehat f(x) = \widehat w_0 + \sum_{i \in \mathcal{S}} \widehat\alpha_i \langle x, x_i\rangle,
+\widehat f(x) = \widehat w_0 + \sum_{i \in \mathcal{S}} \widehat\alpha_i
+\langle x, x_i\rangle,
+\qquad
+\langle x_i, x_{i'}\rangle = \sum_{j=1}^p x_{ij}x_{i'j},
 $$
 :::
 
 ::: {.incremental style="font-size: 0.7em"}
+- $x$, $x_i$ — standardized, of a new observation and of observation $i$ (previous lecture's $\tilde x$, $\tilde x_i$)
 - $\mathcal{S}$ — set of support vectors
 - $\widehat\alpha_i$ — weight of support vector $i$, positive for $y_i = 1$, negative for $y_i = -1$
 - $\widehat w_0$ — rescaled intercept
-- $\langle x_i, x_{i'}\rangle = \sum_{j=1}^p x_{ij}x_{i'j}$ — inner product of two observations
+- $\langle x_i, x_{i'}\rangle$ — inner product of two observations
 :::
 
 ::: notes
-Write the inner product of two observations as in the last item, with x_i the p standardized explanatory variables that svm() uses (on enlarged features the sum runs over the q features instead; here and in the kernels below it runs over the p explanatory variables). The support vector classifier's fitted normal vector is a weighted sum of the support vectors, w-hat equal to the sum over the support vectors of alpha-hat_i x_i (the form svm() stores, coefs times SV, in the previous lectures). Therefore a new observation x is classified by the display. The set S is the set of support vectors; alpha-hat_i is the weight of support vector i, positive for y_i = 1 and negative for y_i = -1 (svm()'s coefs, in its sign), zero for every other observation; and w-hat_0 is the rescaled intercept (ISLR2 writes beta_0, which here is the unit-norm intercept). So classifying a new observation needs only its inner products with the support vectors. The weights can also be computed from the inner products of the training observations alone; that is not derived here and is not assessed.
+The previous lecture's support vector form wrote the support vector classifier's fitted value as a sum over the support vectors. On the rescaled scale of svm()'s decision values it is the display. The x and x_i are the p standardized explanatory variables that svm() uses, of a new observation and of observation i (the previous lecture's x-tilde and x-tilde_i; this lecture works on the standardized scale throughout and drops the tilde). The inner product of two observations is the second part of the display (on enlarged features the sum runs over the q features instead; here and in the kernels below it runs over the p explanatory variables). The set S is the set of support vectors; alpha-hat_i is the weight of support vector i, positive for y_i = 1 and negative for y_i = -1 (svm()'s coefs, in its sign), zero for every other observation; and w-hat_0 is the rescaled intercept (ISLR2 writes beta_0, which here is the unit-norm intercept). This f-hat is the previous lecture's signed distance times the norm of w-hat, so it has the same sign. The next slide checks it on the Degree 1 fit.
+:::
+
+## Inner products: check
+
+```r
+# Linear support vector classifier; svm()'s decision values are positive
+# for Sacramento, the class of the first training home.
+svc_fit <- svm(place ~ longitude + latitude, data = train,
+               kernel = "linear", cost = 1)
+
+# Standardized coordinates of two test homes, and w0 + sum alpha_i <x, x_i>.
+x_new <- as.matrix(test[1:2, c("z1", "z2")])
+by_sum <- drop(x_new %*% t(svc_fit$SV) %*% svc_fit$coefs) - svc_fit$rho
+decision <- attr(predict(svc_fit, test[1:2, ], decision.values = TRUE),
+                 "decision.values")
+cbind(by_sum, decision)
+```
+
+```
+
+     by_sum Sacramento/Other
+1 0.8883190        0.8883190
+2 0.8366982        0.8366982
+```
+
+::: {style="font-size: 0.7em; margin-top: 1em"}
+- The sum has 292 terms, one per support vector, out of 621 training homes
+:::
+
+::: notes
+The support vector classifier of the Degree 1 tab, refit on longitude and latitude with the linear kernel (the chapter checks in a collapsed Code callout that it is the tab's fit, with the same 292 support vectors). z1 and z2 are the standardized longitude and latitude, so x_new holds the standardized coordinates of the first two test homes. The matrix product x_new times t(SV) times coefs is the sum over the support vectors of alpha-hat_i times the inner product of x and x_i; minus rho is the w-hat_0 term, since svm() stores minus w-hat_0 as rho. The sum equals svm()'s decision values for the two test homes, which are positive for Sacramento, the class of the first training home. The sum has 292 terms, one per support vector, out of 621 training homes. So classifying a new observation needs only its inner products with the support vectors. The weights can also be computed from the inner products of the training observations alone; that is not derived here and is not assessed.
+:::
+
+## Enlarged features
+
+::: {style="font-size: 0.7em"}
+Scaled degree-2 features, $p = 2$:
+:::
+
+::: {style="font-size: 0.8em"}
+$$
+h(x_i) = \left(\sqrt2 x_{i1},\ \sqrt2 x_{i2},\ x_{i1}^2,\ x_{i2}^2,\
+\sqrt2 x_{i1}x_{i2}\right)^\top,
+$$
+:::
+
+::: {.incremental style="font-size: 0.7em"}
+- $h(x_i)$ — the $q = 5$ scaled degree-2 features of observation $i$
+- $x_{i1}$, $x_{i2}$ — standardized longitude and latitude
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.8em"}
+$$
+\begin{aligned}
+\left(1 + \langle x_i, x_{i'}\rangle\right)^2 - 1
+&= \left(1 + x_{i1}x_{i'1} + x_{i2}x_{i'2}\right)^2 - 1 \\
+&= 2x_{i1}x_{i'1} + 2x_{i2}x_{i'2} + x_{i1}^2x_{i'1}^2 + x_{i2}^2x_{i'2}^2
++ 2x_{i1}x_{i2}x_{i'1}x_{i'2} \\
+&= \langle h(x_i), h(x_{i'})\rangle,
+\end{aligned}
+$$
+:::
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+- A new observation needs only $\left(1 + \langle x, x_i\rangle\right)^2 - 1$, not $h(x)$
+:::
+:::
+
+::: notes
+The support vector classifier fit to the polynomial features of the Enlarged feature space part has the same form, with the inner product taken over the q features. Computed as written, each inner product needs the q features of both observations first, unless it can be computed from the original p; for degree 2 with p = 2 it can. h(x_i) is observation i's vector of q = 5 scaled degree-2 features, and x_i1 and x_i2 are observation i's standardized longitude and latitude. Expanding a square gives the display, since each term of the second line is the product of one component of h(x_i) and the same component of h(x_i'). The same two test homes as on the last slide check it (the chunk enlarged-inner, not on a slide): the inner product of the enlarged features and (1 + the inner product of the original features)^2 - 1 are both 0.4093109. The components of h(x_i) are the five degree-2 features of the Degree 2 tab, X_1, X_2, X_1^2, X_2^2, X_1 X_2, with three of them multiplied by the square root of 2. svm() standardizes each feature by default, which undoes a constant multiple, so with its default scale = TRUE the support vector classifier on h is the tab's fit. The identity is about h itself, not standardized again; fit with scale = FALSE, the support vector classifier on h is a different fit from the tab's, since the scale of a feature changes how much the penalty, the squared norm of w, charges for its estimate (the previous lecture's Standardization slide), with the same kind of boundary, a conic section. The right side of the identity takes one inner product over the p = 2 explanatory variables, an addition and a square; the left side needs the q = 5 enlarged features of each home first. In f-hat(x) = w-hat_0 + the sum over the support vectors of alpha-hat_i times the inner product of h(x) and h(x_i), every inner product can be replaced by (1 + the inner product of x and x_i)^2 - 1, so classifying a new observation needs only a function of its original features and each support vector's, not the enlarged features. The fit, too, depends on the training observations only through their inner products (not derived here and not assessed). This derivation is an assessed result: learning objective 3 says derive.
 :::
 
 ## Kernel functions
@@ -246,10 +328,11 @@ $$
 
 ::: {.incremental style="font-size: 0.7em"}
 - $K(x_i, x_{i'})$ — kernel: a function of two observations that replaces the inner product
+- Example: $\left(1 + \langle x_i, x_{i'}\rangle\right)^2 - 1$, from Enlarged features
 :::
 
 ::: notes
-A kernel K(x_i, x_i') is a function of two observations that replaces the inner product. The support vector machine is the support vector classifier with a kernel, the display, with the symbols of the previous slide, without hats. The next slide gives three kernels.
+A kernel K(x_i, x_i') is a function of two observations that replaces the inner product, as (1 + the inner product of x_i and x_i')^2 - 1 does on the last slide. The support vector machine is the support vector classifier with a kernel, the display, with the symbols of Inner products, without hats. The next slide gives three kernels.
 :::
 
 ## Kernel functions: three kernels
@@ -295,39 +378,35 @@ Three kernels, where x_ij is the value of explanatory variable j of observation 
 ## Polynomial kernel
 
 ::: {style="font-size: 0.7em"}
-$p = 2$ and $d = 2$, expanding the square:
+$p = 2$ and $d = 2$, by the identity of Enlarged features:
 :::
 
 ::: {style="font-size: 0.8em"}
 $$
-\begin{aligned}
-\left(1 + x_{i1}x_{i'1} + x_{i2}x_{i'2}\right)^2
-&= 1 + 2x_{i1}x_{i'1} + 2x_{i2}x_{i'2} + x_{i1}^2x_{i'1}^2
-+ 2x_{i1}x_{i2}x_{i'1}x_{i'2} + x_{i2}^2x_{i'2}^2 \\
-&= \langle h(x_i), h(x_{i'})\rangle,
-\end{aligned}
+\left(1 + \langle x_i, x_{i'}\rangle\right)^2
+= 1 + \langle h(x_i), h(x_{i'})\rangle.
 $$
 :::
 
 ::: {.fragment}
 ::: {style="font-size: 0.7em"}
-where
+`svm()`'s polynomial kernel, on standardized features:
 :::
 
 ::: {style="font-size: 0.8em"}
 $$
-h(x_i) = \left(1,\ \sqrt2 x_{i1},\ \sqrt2 x_{i2},\ x_{i1}^2,\
-\sqrt2 x_{i1}x_{i2},\ x_{i2}^2\right)^\top
+\left(\texttt{gamma}\,\langle x_i, x_{i'}\rangle + \texttt{coef0}
+\right)^{\texttt{degree}}
 $$
 :::
 
 ::: {style="font-size: 0.7em"}
-- $h(x_i)$ — degree-2 features of observation $i$, up to constant multiples
+- `gamma = 1`, `coef0 = 1`, `degree = 2`: the kernel above
 :::
 :::
 
 ::: notes
-The polynomial kernel is an inner product of enlarged features, computed without listing them. With p = 2 and d = 2, expanding the square gives the first line of the display, and that is the inner product of h(x_i) and h(x_i'), where h(x_i) is the vector of degree-2 features of observation i, up to constant multiples. Its constant 1 adds the same amount to every inner product, and is absorbed by w-hat_0. A support vector machine with this kernel is the support vector classifier on those features, with a boundary that is a conic section. Computing the kernel takes one inner product over the p explanatory variables and one power, whatever the number of features, q = the binomial coefficient p + d choose d, minus 1. This derivation is an assessed result: the learning objective says derive.
+The polynomial kernel is an inner product of enlarged features, computed from the original features. With p = 2 and d = 2, the identity of Enlarged features gives the first display. The constant 1 adds the sum over the support vectors of alpha-hat_i to f-hat(x), the same amount at every x. The weights of a fit add to exactly 0, so the constant adds nothing (a fact about how the weights are computed, not taught here): the kernel and the support vector classifier on h have the same w-hat_0. A support vector machine with this kernel is the support vector classifier on the features h, with a boundary that is a conic section. Computing the kernel takes one inner product over the p explanatory variables and one power, whatever the number of features, q = the binomial coefficient p + d choose d, minus 1. svm()'s polynomial kernel is the second display, on the standardized features by default; with gamma = 1, coef0 = 1 and degree = 2 it is this kernel. Fit with cost = 1, that support vector machine and the linear support vector classifier on the five features h of the standardized coordinates (with scale = FALSE, so that h is not standardized again) have the same 140 support vectors, and their decision values for the test homes differ by at most 0.00004, a numerical error (the chapter checks this in a collapsed Code callout). The derivation of the identity is on Enlarged features, which is where it is assessed.
 :::
 
 ## Radial kernel
@@ -372,7 +451,26 @@ The radial kernel is 1 when x = x_i and falls toward 0 as x moves away from x_i.
 :::
 
 ::: notes
-The tabs show four support vector machines with the radial kernel, all with the cost that cross-validation chooses below, cost = 10, at four values of gamma. At gamma = 0.1 each support vector's influence reaches 6.8 standard deviations, about the width of the whole area, and the boundary is a smooth oval: low variance, more bias. As gamma grows, the boundary follows the city's block more closely, and the training error rate falls from 6.3% to 0.0%. At gamma = 1000 the influence reaches only 0.07 standard deviations: the region classified Sacramento breaks into small islands around the training homes, 581 of the 621 training homes are support vectors, and a new home between the islands is too far from every support vector for any to count, so f-hat there is w-hat_0 and the home gets the class its sign gives, Other. That is low bias and high variance. Gamma = 100 with cost = 10, the pair cross-validation chooses below, already has training error rate 0.0% with 350 support vectors: it sits at the edge of that overfitting regime.
+The tabs show four support vector machines with the radial kernel, all with the cost that cross-validation chooses below, cost = 10, at four values of gamma, with their support vectors circled (156, 96, 350 and 581 of the 621 training homes, in the order of the tabs). At gamma = 0.1 each support vector's influence reaches 6.8 standard deviations, about the width of the whole area, and the boundary is a smooth oval: low variance, more bias. As gamma grows, the boundary follows the city's block more closely, and the training error rate falls from 6.3% to 0.0%. At gamma = 1000 the influence reaches only 0.07 standard deviations: the region classified Sacramento breaks into small islands around the training homes, 581 of the 621 training homes are support vectors, and a new home between the islands is too far from every support vector for any to count, so f-hat there is w-hat_0 and the home gets the class its sign gives, Other. That is low bias and high variance. Gamma = 100 with cost = 10, the pair cross-validation chooses below, already has training error rate 0.0% with 350 support vectors: it sits at the edge of that overfitting regime. If Radial kernel: support vectors is dropped, say: the count of support vectors is smallest, 96, at gamma = 1, and larger on both sides, for different reasons. At gamma = 0.1, 153 of the 156 support vectors are inside the margin or on the wrong side: the smooth oval cannot follow the block's edge, and the homes near it violate the margin. At gamma = 1000, 581 of the 621 training homes are support vectors and none is inside the margin or on the wrong side: every one lies on the margin. A large number of support vectors can come from a rigid fit or from an overfit one; the count alone does not say which.
+:::
+
+## Radial kernel: support vectors
+
+::: {style="font-size: 0.7em"}
+`cost` = 10
+:::
+
+::: {.auto-table}
+| $\gamma$| Support vectors| Inside the margin or wrong side| Training error rate (%)|
+|--------:|---------------:|-------------------------------:|-----------------------:|
+|      0.1|             156|                             153|                     6.3|
+|        1|              96|                              83|                     4.3|
+|      100|             350|                               1|                     0.0|
+|     1000|             581|                               0|                     0.0|
+:::
+
+::: notes
+The numbers of support vectors of the four fits in the tabs, all with cost = 10, out of the 621 training homes; inside the margin or on the wrong side means a training home with y_i f-hat(x_i) below 1, and the training error rate is in percent. The count is smallest, 96, at gamma = 1, and larger on both sides, for different reasons. At gamma = 0.1, 153 of the 156 support vectors are inside the margin or on the wrong side: the smooth oval cannot follow the block's edge, and the homes near it violate the margin. At gamma = 1000, 581 of the 621 training homes are support vectors and none is inside the margin or on the wrong side: every one lies on the margin, y_i f-hat(x_i) = 1. With a kernel this narrow, each home's own term in the sum, alpha-hat_i K(x_i, x_i) = alpha-hat_i, is usually the largest part of f-hat(x_i) minus w-hat_0, though nearby homes' terms still count. A large number of support vectors can come from a rigid fit or from an overfit one; the count alone does not say which.
 :::
 
 ## Fitting
@@ -400,7 +498,7 @@ Number of Support Vectors:  147
 ```
 
 ::: notes
-svm() with kernel = "radial" fits the support vector machine with the radial kernel; gamma is the kernel's gamma (in e1071, as in libsvm). As in the previous lecture, svm() standardizes the features by default, so the kernel's distances are in standard deviations. The fitted object holds the support vectors SV (standardized), their weights alpha-hat_i as coefs, and minus w-hat_0 as rho, in svm()'s sign, positive here for Sacramento, the class of the first training home. Summing coefs times the radial kernel over the 147 support vectors, minus rho, reproduces svm()'s decision values for the test homes (the chapter checks this in a collapsed Code callout).
+svm() with kernel = "radial" fits the support vector machine with the radial kernel; gamma is the kernel's gamma (in e1071, as in libsvm). As in the previous lecture, svm() standardizes the features by default, so the kernel's distances are in standard deviations. The fitted object holds the support vectors SV (standardized), their weights alpha-hat_i as coefs, and minus w-hat_0 as rho, in svm()'s sign, positive here for Sacramento, the class of the first training home. Summing coefs times the radial kernel over the 147 support vectors, minus rho, reproduces svm()'s decision values for the test homes (the chapter checks this in a collapsed Code callout). The 147 is for cost = 1; the tabs of the Radial kernel slides use cost = 10, where gamma = 1 has 96 support vectors.
 :::
 
 # Tuning
@@ -614,13 +712,13 @@ Logistic regression on the two coordinates, without a penalty, and the linear su
 
 - Polynomial features curve the boundary, but they are too many
 - A new observation is classified through inner products with the support vectors
-- A kernel replaces the inner product: linear, polynomial, radial
+- A kernel replaces the inner product: no enlarged features needed
 - The radial kernel is local; $\gamma$ trades bias against variance
 - `cost` and $\gamma$ by cross-validation; judged by the test error rate
 - Hinge loss is zero outside the margin; logistic loss never is
 
 ::: notes
-The support vector classifier fit to polynomial features of the explanatory variables draws a hyperplane in the enlarged feature space, which is a curved boundary in the explanatory variables, but the number of features grows quickly with the number of explanatory variables and the degree. The fitted classifier classifies a new observation through its inner products with the support vectors alone. The support vector machine replaces the inner product with a kernel K(x, x_i): the linear kernel gives back the support vector classifier, the polynomial kernel of degree d is an inner product of polynomial features computed without listing them, and the radial kernel is local, classifying a new observation by the support vectors near it. The radial kernel's gamma trades bias against variance: a small gamma gives a nearly linear boundary, a large one a boundary that wraps each training observation and overfits. cost and gamma are chosen together by cross-validation over a two-dimensional grid with e1071::tune(), and the chosen fit is evaluated by its test error rate and confusion matrix against the linear support vector classifier. With more than two classes, svm() fits one classifier per pair of classes and classifies by vote (one versus one); one versus all fits one classifier per class against the rest. The support vector classifier minimizes the hinge loss plus a ridge penalty, lambda = 1/(2 cost). The hinge loss is zero for observations on or outside the margin, so only the support vectors matter; logistic regression's loss is positive for every observation and yields probabilities, which the support vector machine does not.
+The support vector classifier fit to polynomial features of the explanatory variables draws a hyperplane in the enlarged feature space, which is a curved boundary in the explanatory variables, but the number of features grows quickly with the number of explanatory variables and the degree. The fitted classifier classifies a new observation through its inner products with the support vectors alone. An inner product of enlarged features can sometimes be computed from the original features: for the scaled degree-2 features it is (1 + the inner product of x_i and x_i')^2 - 1. The support vector machine therefore replaces the inner product with a kernel K(x, x_i), so a new observation needs only the kernel, not the enlarged features (the fit, too, depends on the training observations only through their inner products): the linear kernel gives back the support vector classifier, the polynomial kernel of degree d is an inner product of polynomial features computed from the original features, and the radial kernel is local, classifying a new observation by the support vectors near it. The number of support vectors is large both for a rigid fit, whose support vectors violate the margin, and for an overfit one, whose support vectors sit on it. The radial kernel's gamma trades bias against variance: a small gamma gives a nearly linear boundary, a large one a boundary that wraps each training observation and overfits. cost and gamma are chosen together by cross-validation over a two-dimensional grid with e1071::tune(), and the chosen fit is evaluated by its test error rate and confusion matrix against the linear support vector classifier. With more than two classes, svm() fits one classifier per pair of classes and classifies by vote (one versus one); one versus all fits one classifier per class against the rest. The support vector classifier minimizes the hinge loss plus a ridge penalty, lambda = 1/(2 cost). The hinge loss is zero for observations on or outside the margin, so only the support vectors matter; logistic regression's loss is positive for every observation and yields probabilities, which the support vector machine does not.
 
 The next lecture begins unsupervised learning with clustering (ISLR2 Chapter 12).
 :::

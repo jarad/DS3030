@@ -49,15 +49,19 @@ After this lecture you should be able to
 the explanatory variables gives a curved boundary in the explanatory
 variables, and **compute** how fast the number of such features grows with
 the number of explanatory variables and the degree,
-- **state** that the support vector classifier classifies a new
-observation through its inner products with the support vectors alone,
+- **write** a fitted classifier as a sum over its support vectors,
 $\hat f(x) = \hat w_0 + \sum_{i \in \mathcal{S}}\hat\alpha_i
-\langle x, x_i\rangle$, **define** the support vector machine as that
-classifier with the inner product replaced by a kernel $K(x, x_i)$, and
+\langle x, x_i\rangle$ for the support vector classifier and
+$\hat w_0 + \sum_{i \in \mathcal{S}}\hat\alpha_i K(x, x_i)$ for the support
+vector machine, **identify** its support vectors in a figure, and
 **write** the linear, polynomial, and radial kernels,
-- **derive** that the polynomial kernel of degree 2 is the inner product of
-an enlarged set of features, and **explain** why the radial kernel is local
-and how its $\gamma$ trades bias against variance,
+- **derive** that the inner product of the scaled degree-2 features of two
+observations can be computed from their original features, so that the
+polynomial kernel of degree 2 is the inner product of an enlarged set of
+features, **explain** why classifying a new observation with a kernel
+needs only $K(x, x_i)$, not those features, and
+**explain** why the radial kernel is local and how its $\gamma$ trades bias
+against variance,
 - **choose** `cost` and $\gamma$ by 10-fold cross-validation over a
 two-dimensional grid with `e1071::tune()`, and **evaluate** the chosen
 support vector machine against the linear support vector classifier by
@@ -195,7 +199,8 @@ The tabs show the training homes, and then three support vector
 classifiers, each the linear-kernel `svm()` of the previous lecture fit to
 all the polynomial features of the two coordinates up to degree $d$, for
 $d = 1$ (the coordinates themselves), 2, and 3. Each shades the region
-classified `Sacramento` and draws the boundary $\hat f(x) = 0$.
+classified `Sacramento`, draws the boundary $\hat f(x) = 0$, and circles
+the support vectors.
 
 ::: {.callout-note collapse="true"}
 ### Code
@@ -232,13 +237,26 @@ decision_of <- function(fit, data) {
   flip * drop(decision)
 }
 
-# A fit's Sacramento region shaded, its boundary drawn, homes on top.
-region_plot <- function(fit, data = train) {
+# A fit's Sacramento region shaded, its boundary drawn, homes on top. Over
+# the training homes, the fit's support vectors (fit$index) are circled in
+# grey, under the boundary, and the circle is named in a second legend.
+region_plot <- function(fit, data = train, support = TRUE) {
   grid_fit <- mutate(grid, f_hat = decision_of(fit, grid))
+  circles <- NULL
+  if (support) {
+    circles <- list(
+      geom_point(data = data[fit$index, ], aes(alpha = "Support vector"),
+                 shape = 1, size = 2.6, stroke = 0.3, color = "grey45"),
+      scale_alpha_manual(values = c("Support vector" = 1), name = NULL),
+      guides(color = guide_legend(order = 1),
+             shape = guide_legend(order = 1),
+             alpha = guide_legend(order = 2)))
+  }
   home_base() +
     geom_tile(data = filter(grid_fit, f_hat > 0),
               width = diff(grid_x)[1], height = diff(grid_y)[1],
               fill = "grey55", alpha = 0.35) +
+    circles +
     geom_contour(data = grid_fit, aes(z = f_hat),
                  breaks = 0, color = "black") +
     home_points(data)
@@ -259,7 +277,13 @@ error_of <- function(fit, data, class = "place") {
 }
 poly_errors <- sapply(poly_fits, error_of, data = train)
 n_features <- choose(2 + degrees, degrees) - 1
-stopifnot(poly_fits[[2]]$tot.nSV < poly_fits[[1]]$tot.nSV)
+
+# Numbers of support vectors of the three fits, which the prose reads as
+# falling with the degree.
+poly_nsv <- sapply(poly_fits, function(fit) {
+  fit$tot.nSV
+})
+stopifnot(!is.unsorted(rev(poly_nsv)))
 ```
 :::
 
@@ -341,13 +365,21 @@ stopifnot(all(predict(svc_quad, train) == predict(poly_fits[[2]], train)))
 
 Read as an equation in $X_1$ and $X_2$, the hyperplane is a conic section:
 an ellipse, a parabola, or a hyperbola. The degree-2 fit's boundary is an
-ellipse around the city's block. Degree 3 adds the four cubic features,
+ellipse around the city's block. Degree 3 adds the
+`r n_features[3] - n_features[2]` cubic features,
 and the boundary becomes a cubic curve, which also gives `Sacramento` two
 regions at the edge of the plot, far from any home. This is the feature
 engineering of the regression lectures, with a hyperplane in place of
 least squares. The training error rates of the three fits, all with
 `cost` = 1, are `r pct(poly_errors[1])`, `r pct(poly_errors[2])`, and
 `r pct(poly_errors[3])`.
+
+The circled homes are the support vectors: `r poly_nsv[1]`,
+`r poly_nsv[2]`, and `r poly_nsv[3]` of the `r nrow(train)` training homes
+for degrees 1, 2, and 3. The line leaves many homes of both classes inside
+the margin or on the wrong side, along its whole length; the curved
+boundaries follow the city's block, and the support vectors are the homes
+near its edge.
 
 ### Feature count
 
@@ -362,28 +394,32 @@ the boundary is still limited to polynomials of the chosen degree.
 ## Kernels
 
 The data are the training homes of the first figure. The question is how
-to get a curved boundary like those in the tabs above without listing the
-enlarged features.
+to classify with a curved boundary like those in the tabs above without
+computing the enlarged features of each new observation.
 
 ### Inner products
 
-Write $\langle x_i, x_{i'}\rangle = \sum_{j=1}^p x_{ij}x_{i'j}$ for the
-inner product of two observations, with $x_i$ the $p$ standardized
-explanatory variables that `svm()` uses. (On enlarged features the sum
-runs over the $q$ features instead; here and in the kernels below it runs
-over the $p$ explanatory variables.) The support vector classifier's
-fitted normal vector is a weighted sum of the support vectors,
-$\hat w = \sum_{i \in \mathcal{S}}\hat\alpha_i x_i$ (the form `svm()`
-stores, `coefs` times `SV`, in the previous lectures). Therefore a new observation $x$ is
-classified by
+The previous lecture's
+[support vector form](20-support-vector-classifier.qmd#support-vector-form)
+wrote the support vector classifier's fitted value as a sum over the
+support vectors. On the rescaled scale of `svm()`'s decision values, it is
 
 $$
 \hat f(x) = \hat w_0 + \sum_{i \in \mathcal{S}} \hat\alpha_i
 \langle x, x_i\rangle,
+\qquad
+\langle x_i, x_{i'}\rangle = \sum_{j=1}^p x_{ij}x_{i'j},
 $$
 
 where
 
+- $x$ and $x_i$ are the $p$ standardized explanatory variables that
+`svm()` uses, of a new observation and of observation $i$ (the previous
+lecture's $\tilde x$ and $\tilde x_i$; this lecture works on the
+standardized scale throughout and drops the tilde),
+- $\langle x_i, x_{i'}\rangle$ is the inner product of two observations
+(on enlarged features the sum runs over the $q$ features instead; here and
+in the kernels below it runs over the $p$ explanatory variables),
 - $\mathcal{S}$ is the set of support vectors,
 - $\hat\alpha_i$ is the weight of support vector $i$, positive for
 $y_i = 1$ and negative for $y_i = -1$ (`svm()`'s `coefs`, in its sign),
@@ -391,15 +427,133 @@ zero for every other observation, and
 - $\hat w_0$ is the rescaled intercept (ISLR2 writes $\beta_0$, which here
 is the unit-norm intercept).
 
-So classifying a new observation needs only its inner products with the
-support vectors. (The weights can also be computed from the inner products
-of the training observations alone; that is not derived here, see the
-callout at the end.)
+This $\hat f$ is the previous lecture's signed distance times
+$\|\hat w\|$, so it has the same sign. The support vector classifier of
+the Degree 1 tab, refit on `longitude` and `latitude`, gives this sum over
+its support vectors for two test homes, next to `svm()`'s decision values:
+
+```{r svc-inner}
+# Linear support vector classifier; svm()'s decision values are positive
+# for Sacramento, the class of the first training home.
+svc_fit <- svm(place ~ longitude + latitude, data = train,
+               kernel = "linear", cost = 1)
+
+# Standardized coordinates of two test homes, and w0 + sum alpha_i <x, x_i>.
+x_new <- as.matrix(test[1:2, c("z1", "z2")])
+by_sum <- drop(x_new %*% t(svc_fit$SV) %*% svc_fit$coefs) - svc_fit$rho
+decision <- attr(predict(svc_fit, test[1:2, ], decision.values = TRUE),
+                 "decision.values")
+cbind(by_sum, decision)
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r svc-inner-check}
+#| output: false
+# z1 and z2 are svm()'s standardization, with the training means and
+# standard deviations, and the decision values are positive for Sacramento.
+stopifnot(isTRUE(all.equal(
+  x_new,
+  scale(as.matrix(test[1:2, c("longitude", "latitude")]),
+        center = svc_fit$x.scale[["scaled:center"]],
+        scale = svc_fit$x.scale[["scaled:scale"]]),
+  check.attributes = FALSE)))
+stopifnot(colnames(decision) == "Sacramento/Other",
+          isTRUE(all.equal(by_sum, drop(decision),
+                           check.attributes = FALSE)))
+
+# The same classifier as the Degree 1 tab.
+stopifnot(svc_fit$tot.nSV == poly_nsv[1],
+          all(predict(svc_fit, train) == predict(poly_fits[[1]], train)))
+```
+:::
+
+The sum has `r svc_fit$tot.nSV` terms, one per support vector, out of
+`r nrow(train)` training homes. So classifying a new observation needs
+only its inner products with the support vectors. (The weights can also be
+computed from the inner products of the training observations alone; that
+is not derived here, see the callout at the end.)
+
+### Enlarged features
+
+The support vector classifier fit to the polynomial features of the
+Enlarged feature space section has the same form, with the inner product
+taken over the $q$ features. Computed as written, each inner product needs
+the $q$ features of both observations first, unless it can be computed
+from the original $p$. For degree 2 with $p = 2$ it can. Take the scaled
+degree-2 features
+
+$$
+h(x_i) = \left(\sqrt2 x_{i1},\ \sqrt2 x_{i2},\ x_{i1}^2,\ x_{i2}^2,\
+\sqrt2 x_{i1}x_{i2}\right)^\top,
+$$
+
+where
+
+- $h(x_i)$ is observation $i$'s vector of $q = `r n_features[2]`$
+scaled degree-2 features, and
+- $x_{i1}$ and $x_{i2}$ are observation $i$'s standardized longitude and
+latitude.
+
+Expanding a square,
+
+$$
+\begin{aligned}
+\left(1 + \langle x_i, x_{i'}\rangle\right)^2 - 1
+&= \left(1 + x_{i1}x_{i'1} + x_{i2}x_{i'2}\right)^2 - 1 \\
+&= 2x_{i1}x_{i'1} + 2x_{i2}x_{i'2} + x_{i1}^2x_{i'1}^2 + x_{i2}^2x_{i'2}^2
++ 2x_{i1}x_{i2}x_{i'1}x_{i'2} \\
+&= \langle h(x_i), h(x_{i'})\rangle,
+\end{aligned}
+$$
+
+since each term of the second line is the product of one component of
+$h(x_i)$ and the same component of $h(x_{i'})$. The same two test homes
+check it:
+
+```{r enlarged-inner}
+# Scaled degree-2 features of one home's standardized coordinates.
+h <- function(x) {
+  c(sqrt(2) * x[1], sqrt(2) * x[2],
+    x[1]^2, x[2]^2,
+    sqrt(2) * x[1] * x[2])
+}
+
+# Inner product of the enlarged features, and the same from the original.
+h1 <- h(x_new[1, ])
+h2 <- h(x_new[2, ])
+c(enlarged = sum(h1 * h2),
+  original = (1 + sum(x_new[1, ] * x_new[2, ]))^2 - 1)
+```
+
+The components of $h(x_i)$ are the five degree-2 features of the Degree 2
+tab, $X_1, X_2, X_1^2, X_2^2, X_1X_2$, with three of them multiplied by
+$\sqrt2$. `svm()` standardizes each feature by default, which undoes a
+constant multiple, so with its default `scale = TRUE` the support vector
+classifier on $h$ is the tab's fit. The identity is about $h$ itself, not
+standardized again; fit with `scale = FALSE`, the support vector
+classifier on $h$ is a different fit from the tab's, since the scale of a
+feature changes how much the penalty $\|w\|^2$ charges for its estimate
+(the previous lecture's Standardization subsection), with the same kind
+of boundary, a conic section.
+
+The right side of the identity takes one inner product over the
+$p = 2$ explanatory variables, an addition, and a square; the left side
+needs the $q = `r n_features[2]`$ enlarged features of each home first. In
+$\hat f(x) = \hat w_0 + \sum_{i \in \mathcal{S}}\hat\alpha_i
+\langle h(x), h(x_i)\rangle$, every inner product can be replaced by
+$\left(1 + \langle x, x_i\rangle\right)^2 - 1$, so classifying a new
+observation needs only a function of its original features and each
+support vector's, not the enlarged features. The fit, too, depends on the
+training observations only through their inner products (not derived
+here; see the callout at the end).
 
 ### Kernel functions
 
 A **kernel** $K(x_i, x_{i'})$ is a function of two observations that
-replaces the inner product. The **support vector machine** is the support
+replaces the inner product, as
+$\left(1 + \langle x_i, x_{i'}\rangle\right)^2 - 1$ does above. The
+**support vector machine** is the support
 vector classifier with a kernel,
 
 $$
@@ -422,31 +576,78 @@ $$
 ### Polynomial kernel
 
 The polynomial kernel is an inner product of enlarged features, computed
-without listing them. With $p = 2$ and $d = 2$, expanding the square,
+from the original features. With $p = 2$ and $d = 2$, the identity of the
+Enlarged features subsection gives
 
 $$
-\begin{aligned}
-\left(1 + x_{i1}x_{i'1} + x_{i2}x_{i'2}\right)^2
-&= 1 + 2x_{i1}x_{i'1} + 2x_{i2}x_{i'2} + x_{i1}^2x_{i'1}^2
-+ 2x_{i1}x_{i2}x_{i'1}x_{i'2} + x_{i2}^2x_{i'2}^2 \\
-&= \langle h(x_i), h(x_{i'})\rangle,
-\end{aligned}
+\left(1 + \langle x_i, x_{i'}\rangle\right)^2
+= 1 + \langle h(x_i), h(x_{i'})\rangle.
 $$
 
-where
+The constant 1 adds $\sum_{i \in \mathcal{S}}\hat\alpha_i$ to
+$\hat f(x)$, the same amount at every $x$. The weights of a fit add to
+exactly 0 (a constraint of the dual, in the callout at the end), so the
+constant adds nothing: the kernel and the support vector classifier on $h$
+have the same $\hat w_0$.
+A support vector machine with this kernel is the support vector classifier
+on the features $h$, with a boundary that is a conic section. Computing
+the kernel takes one inner product over the $p$ explanatory variables and
+one power, whatever the number of features $q = \binom{p+d}{d} - 1$.
 
-$$
-h(x_i) = \left(1,\ \sqrt2 x_{i1},\ \sqrt2 x_{i2},\ x_{i1}^2,\
-\sqrt2 x_{i1}x_{i2},\ x_{i2}^2\right)^\top
-$$
+`svm()`'s polynomial kernel is
+$\left(\texttt{gamma}\,\langle x_i, x_{i'}\rangle + \texttt{coef0}
+\right)^{\texttt{degree}}$, on the standardized features by default; with
+`gamma = 1`, `coef0 = 1` and `degree = 2` it is this kernel.
 
-is the vector of degree-2 features of observation $i$, up to constant
-multiples; its constant 1 adds the same amount to every inner product, and
-is absorbed by $\hat w_0$. A support vector machine with this kernel is the
-support vector classifier on those features, with a boundary that is a
-conic section. Computing the kernel takes one inner product over the $p$
-explanatory variables and one power, whatever the number of features
-$q = \binom{p+d}{d} - 1$.
+::: {.callout-note collapse="true"}
+### Code
+```{r poly-kernel-check}
+#| output: false
+# The scaled degree-2 features h of the standardized coordinates.
+h_matrix <- function(data) {
+  z <- as.matrix(data[c("z1", "z2")])
+  features <- t(apply(z, 1, h))
+  colnames(features) <- paste0("h", 1:5)
+  as.data.frame(features)
+}
+train_h <- mutate(h_matrix(train), place = train$place)
+test_h <- h_matrix(test)
+
+# The linear support vector classifier on h, not standardized again, and
+# the support vector machine with the polynomial kernel (1 + <x, x'>)^2.
+svc_h <- svm(place ~ ., data = train_h, kernel = "linear",
+             cost = 1, scale = FALSE, tolerance = 1e-8)
+svm_poly <- svm(place ~ longitude + latitude, data = train,
+                kernel = "polynomial", degree = 2, gamma = 1, coef0 = 1,
+                cost = 1, tolerance = 1e-8)
+
+# Their decision values for the test homes, and their support vectors.
+poly_gap <- max(abs(decision_of(svc_h, test_h) -
+                      decision_of(svm_poly, test)))
+stopifnot(poly_gap < 1e-3,
+          setequal(svc_h$index, svm_poly$index))
+
+# The weights add to 0, and the two fits have the same intercept.
+stopifnot(abs(sum(svm_poly$coefs)) < 1e-8,
+          abs(sum(svc_h$coefs)) < 1e-8,
+          abs(svm_poly$rho - svc_h$rho) < 1e-4)
+
+# With svm()'s default scale = TRUE, the fit on h is the Degree 2 tab's:
+# standardizing undoes the constant multiples.
+svc_h_std <- svm(place ~ ., data = train_h, kernel = "linear", cost = 1)
+same_class <- predict(svc_h_std, train_h) == predict(poly_fits[[2]], train)
+stopifnot(setequal(svc_h_std$index, poly_fits[[2]]$index),
+          all(same_class))
+```
+:::
+
+Fit with `cost` = 1, that support vector machine and the linear support
+vector classifier on the five features $h$ of the standardized
+coordinates (with `scale = FALSE`, so that $h$ is not standardized again)
+have the same `r svm_poly$tot.nSV` support vectors, and their decision
+values for the test homes differ by at most
+`r format(signif(poly_gap, 1), scientific = FALSE)`, a numerical
+error.
 
 ### Radial kernel
 
@@ -465,7 +666,7 @@ could reproduce it.
 The tabs show four support vector machines with the radial kernel, fit
 with `svm(kernel = "radial")` (the Fitting subsection below shows the
 call), all with the `cost` that cross-validation chooses below, at four
-values of $\gamma$.
+values of $\gamma$, with their support vectors circled.
 
 ::: {.callout-note collapse="true"}
 ### Code
@@ -486,6 +687,31 @@ gamma_nsv <- sapply(gamma_fits, function(fit) {
   fit$tot.nSV
 })
 stopifnot(!is.unsorted(rev(gamma_errors)))
+
+# The prose reads the count as smallest at the second gamma, larger on
+# either side, and largest at the last.
+stopifnot(which.min(gamma_nsv) == 2,
+          which.max(gamma_nsv) == 4)
+
+# Training homes inside the margin or on the wrong side, y f(x) < 1 (up to
+# the solver's accuracy); the other support vectors are on the margin.
+gamma_violate <- sapply(gamma_fits, function(fit) {
+  sum(train$y * decision_of(fit, train) < 1 - 1e-3)
+})
+stopifnot(gamma_violate[4] == 0,
+          gamma_violate[1] > 0.9 * gamma_nsv[1])
+
+# Support vectors, those inside the margin or on the wrong side, and
+# training error rate of each fit.
+gamma_table <- tibble(gamma = as.character(tab_gammas),
+                      n_support = gamma_nsv,
+                      n_violate = gamma_violate,
+                      error = 100 * gamma_errors) |>
+  knitr::kable(digits = c(0, 0, 0, 1),
+               col.names = c("$\\gamma$", "Support vectors",
+                             "Inside the margin or wrong side",
+                             "Training error rate (%)"),
+               align = "rrrr")
 
 # Far from every support vector the largest-gamma fit is w0, which puts
 # such a home in Other: -rho in svm()'s sign, Sacramento positive.
@@ -545,6 +771,29 @@ low bias and high variance. $\gamma$ = `r tab_gammas[3]` with `cost` =
 training error rate
 `r pct(gamma_errors[3])` with `r gamma_nsv[3]` support vectors: it sits
 at the edge of that overfitting regime.
+
+The numbers of support vectors of the four fits are
+
+```{r gamma-table-show}
+#| echo: false
+gamma_table
+```
+
+The count is smallest, `r gamma_nsv[2]`, at $\gamma$ =
+`r tab_gammas[2]`, and larger on both sides, for different reasons. At
+$\gamma$ = `r tab_gammas[1]`, `r gamma_violate[1]` of the
+`r gamma_nsv[1]` support vectors are inside the margin or on the wrong
+side: the smooth oval cannot follow the block's edge, and the homes near
+it violate the margin. At $\gamma$ = `r tab_gammas[4]`,
+`r gamma_nsv[4]` of the `r nrow(train)` training homes are support
+vectors and none is inside the margin or on the wrong side: every one lies
+on the margin, $y_i\hat f(x_i) = 1$. With a kernel this narrow, each
+home's own term in the sum, $\hat\alpha_i K(x_i, x_i) = \hat\alpha_i$, is
+usually the largest part of $\hat f(x_i) - \hat w_0$, though nearby
+homes' terms still count.
+A large number of support vectors can
+come from a rigid fit or from an overfit one; the count alone does not say
+which.
 
 ### Fitting
 
@@ -760,7 +1009,7 @@ svm_best <- cv_svm$best.model
 # crossed.
 test_plot <- function(fit) {
   wrong <- filter(test, predict(fit, test) != place)
-  region_plot(fit, data = test) +
+  region_plot(fit, data = test, support = FALSE) +
     geom_point(data = wrong, shape = 4, size = 3.5, stroke = 1)
 }
 test_svc_plot <- test_plot(svc_best)
@@ -1078,7 +1327,8 @@ The weights are $\hat\alpha_i = y_i\hat a_i$, where the multipliers
 $0 \le \hat a_i \le \texttt{cost}$ solve the **dual** of the penalty
 problem, a quadratic program in one multiplier per observation that
 involves the data only through $\langle x_i, x_{i'}\rangle$; so fitting,
-too, needs only inner products. The Karush-Kuhn-Tucker conditions show
+too, needs only inner products. Its constraint $\sum_i y_i\hat a_i = 0$
+makes the weights add to 0. The Karush-Kuhn-Tucker conditions show
 that the multiplier is zero for every observation outside the margin. A
 function can replace the inner product exactly when every matrix
 $[K(x_i, x_{i'})]$ it produces is positive semidefinite (Mercer's
@@ -1103,12 +1353,18 @@ features grows quickly with the number of explanatory variables and the
 degree. The fitted classifier classifies a new observation through its
 inner products with the support vectors alone,
 $\hat f(x) = \hat w_0 + \sum_{i \in \mathcal{S}}\hat\alpha_i
-\langle x, x_i\rangle$. The support vector machine
-replaces the inner product with a kernel $K(x, x_i)$: the linear kernel
-gives back the support vector classifier, the polynomial kernel of degree
-$d$ is an inner product of polynomial features computed without listing
-them, and the radial kernel is local, classifying a new observation by the
-support vectors near it.
+\langle x, x_i\rangle$. An inner product of enlarged features can
+sometimes be computed from the original features: for the scaled degree-2
+features it is $\left(1 + \langle x_i, x_{i'}\rangle\right)^2 - 1$. The
+support vector machine therefore replaces the inner product with a kernel
+$K(x, x_i)$, so a new observation needs only the kernel, not the enlarged
+features (the fit, too, depends on the training observations only through
+their inner products): the linear kernel gives back the support vector
+classifier, the polynomial kernel of degree $d$ is an inner product of
+polynomial features computed from the original features, and the radial kernel is local, classifying a new observation by the
+support vectors near it. The number of support vectors is large both for
+a rigid fit, whose support vectors violate the margin, and for an overfit
+one, whose support vectors sit on it.
 
 The radial kernel's $\gamma$ trades bias against variance: a small
 $\gamma$ gives a nearly linear boundary, a large one a boundary that wraps
