@@ -2269,6 +2269,16 @@ forest's permutation importance; judging claims about `cost`, training
 error and the radial kernel's locality, and what a support vector machine
 outputs.
 
+**Homework 12** (clustering): by-hand agglomerative clustering of a small
+dissimilarity table with two linkages, cutting a tree, and reading a
+dendrogram; on real data with familiar observations, the
+effect of standardizing, reading a dendrogram, naming clusters from their
+means in the original units, comparing hierarchical and K-means clusterings,
+comparing clusters with an outside label, and the adjusted Rand index,
+average silhouette width, and a permuted-data baseline; judging claims about
+choosing the number of clusters, feature scale, and what agreement between
+methods shows.
+
 **Chapter 2 quiz**: association vs. causation; what data is available under
 supervised vs. unsupervised learning; categorical vs. quantitative variable
 identification; matching a response to regression or classification;
