@@ -382,9 +382,21 @@ The algorithm is a few lines of R. It returns, for each round, the centroids use
 
 ::: {.panel-tabset .round-tabs}
 
-### Rounds
+### Round 1
 
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/iterations-figure-1.png)
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-1-figure-1.png)
+
+### Round 2
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-2-figure-1.png)
+
+### Round 3
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-3-figure-1.png)
+
+### Round 4
+
+![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-4-figure-1.png)
 
 ### Within-cluster sum of squares
 
@@ -393,7 +405,7 @@ The algorithm is a few lines of R. It returns, for each round, the centroids use
 :::
 
 ::: notes
-The figure shows each round: the eruptions colored by the assignment of step 2, the crosses at the centroids that assignment used, and the dashed line where the two centroids are equally far away. In round 1 both centroids lie among the short eruptions, so the dashed line cuts through the short group, and every long eruption joins the cluster of the centroid nearer to it, along with part of the short group. The update moves that centroid toward the long eruptions, and by round 3 the line falls between the groups. The number of eruptions that change cluster from one round to the next is 67, then 5, then 1. The within-cluster sum of squares falls from 408.7 in round 1 to 79.3 in round 4, after which no assignment changes. The final clusters hold 174 and 98 eruptions.
+Each Round tab shows one round: the eruptions colored by the assignment of step 2, the crosses at the centroids that assignment used, and the dashed line where the two centroids are equally far away. In round 1 both centroids lie among the short eruptions, so the dashed line cuts through the short group, and every long eruption joins the cluster of the centroid nearer to it, along with part of the short group. The update moves that centroid toward the long eruptions, and by round 3 the line falls between the groups. The number of eruptions that change cluster from one round to the next is 67, then 5, then 1. The within-cluster sum of squares falls from 408.7 in round 1 to 79.3 in round 4, after which no assignment changes. The final clusters hold 174 and 98 eruptions.
 :::
 
 ## Objective

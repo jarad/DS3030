@@ -1074,6 +1074,8 @@ clusters. `hclust()`'s centroid method updates its dissimilarities correctly
 only when given squared Euclidean distances, so it receives
 `dist(features)^2` and its heights are squared distances between centroids;
 the figure plots their square roots, so all four tabs are in the same units.
+Each tab has a height axis of its own, scaled to its tree with room above the
+tallest fusion for the legend; read the heights from the axis.
 
 ::: {.callout-note collapse="true"}
 ### Code
@@ -1108,9 +1110,22 @@ inversions <- which(diff(linkage_heights$Centroid) < 0) + 1
 centroid_nodes <- dendrogram_data(hc_linkage$Centroid,
                                   heights = linkage_heights$Centroid)$nodes
 
+# A height axis for each tree: majors every 0.5 (every 1 above a top of 4),
+# minors midway, and 20% of the top left free for the legend.
+tree_height_scale <- function(top) {
+  step <- ifelse(top <= 4, 0.5, 1)
+  upper <- 1.2 * top
+  majors <- seq(0, floor(upper / step) * step, by = step)
+  scale_y_continuous(breaks = majors,
+                     minor_breaks = seq(step / 2, upper, by = step),
+                     labels = scales::label_number(accuracy = 0.1),
+                     limits = c(0, upper),
+                     expand = expansion(mult = c(0.02, 0)))
+}
+
 linkage_plot <- function(name) {
   plot <- dendrogram_plot(hc_linkage[[name]],
-                          height_scale,
+                          tree_height_scale(max(linkage_heights[[name]])),
                           k = 4,
                           heights = linkage_heights[[name]]) +
     labs(y = "Height",

@@ -541,7 +541,7 @@ The eight states' dissimilarities again, between the cluster of Mississippi and 
 :::
 
 ::: notes
-The four linkages applied to the 50 standardized states, each cut into four clusters. hclust()'s centroid method updates its dissimilarities correctly only when given squared Euclidean distances, so it receives dist(features)^2 and its heights are squared distances between centroids; the figure plots their square roots, so all four tabs are in the same units. The same dissimilarities give four different trees. Complete linkage fuses the last two clusters at 6.08, average linkage at 3.32, and single linkage at 2.06: a cluster's single linkage to another is never larger than its average or complete linkage.
+The four linkages applied to the 50 standardized states, each cut into four clusters. hclust()'s centroid method updates its dissimilarities correctly only when given squared Euclidean distances, so it receives dist(features)^2 and its heights are squared distances between centroids; the figure plots their square roots, so all four tabs are in the same units. Each tab has a height axis of its own, scaled to its tree with room above the tallest fusion for the legend; read the heights from the axis. The same dissimilarities give four different trees. Complete linkage fuses the last two clusters at 6.08, average linkage at 3.32, and single linkage at 2.06: a cluster's single linkage to another is never larger than its average or complete linkage.
 :::
 
 ## Cluster sizes

@@ -631,7 +631,7 @@ length(rounds)
 
 ### Iterations
 
-The figure shows each round: the eruptions colored by the assignment of
+Each Round tab shows one round: the eruptions colored by the assignment of
 step 2, the crosses at the centroids that assignment used, and the dashed
 line where the two centroids are equally far away.
 
@@ -650,36 +650,26 @@ bisector_minutes <- function(m1, m2) {
   tibble(slope = slope, intercept = intercept)
 }
 
-# One panel per round: assignments, the centroids used, and the bisector.
+# One plot per round: assignments, the centroids used, and the bisector.
+# The tabs below are one per round.
 n_rounds <- length(rounds)
-round_labels <- paste("Round", seq_len(n_rounds))
-round_points <- map(seq_len(n_rounds), function(t) {
-  mutate(faithful,
-         cluster = factor(rounds[[t]]$cluster),
-         round = round_labels[t])
-}) |>
-  list_rbind()
-round_centers <- map(seq_len(n_rounds), function(t) {
-  mutate(to_minutes(rounds[[t]]$centroids), round = round_labels[t])
-}) |>
-  list_rbind()
-round_lines <- map(seq_len(n_rounds), function(t) {
+stopifnot(n_rounds == 4)
+round_plot <- function(t) {
   m <- rounds[[t]]$centroids
-  mutate(bisector_minutes(m[1, ], m[2, ]), round = round_labels[t])
-}) |>
-  list_rbind()
+  points <- mutate(faithful, cluster = factor(rounds[[t]]$cluster))
 
-iterations_plot <- ggplot(round_points, aes(x = eruptions, y = waiting)) +
-  geom_abline(data = round_lines,
-              aes(slope = slope, intercept = intercept),
-              linetype = "dashed") +
-  geom_point(aes(color = cluster, shape = cluster), size = 1.2) +
-  geom_point(data = round_centers, shape = 4, size = 4, stroke = 1.6) +
-  facet_wrap(~ round, nrow = 1) +
-  scale_color_manual(values = cluster_colors, name = "Cluster") +
-  scale_shape_manual(values = cluster_shapes, name = "Cluster") +
-  eruption_frame() +
-  theme(legend.position = "bottom")
+  ggplot(points, aes(x = eruptions, y = waiting)) +
+    geom_abline(data = bisector_minutes(m[1, ], m[2, ]),
+                aes(slope = slope, intercept = intercept),
+                linetype = "dashed") +
+    geom_point(aes(color = cluster, shape = cluster), size = 1.5) +
+    geom_point(data = to_minutes(m), shape = 4, size = 4, stroke = 1.6) +
+    scale_color_manual(values = cluster_colors, name = "Cluster") +
+    scale_shape_manual(values = cluster_shapes, name = "Cluster") +
+    eruption_frame() +
+    theme(legend.position = "bottom")
+}
+round_plots <- map(seq_len(n_rounds), round_plot)
 
 # WSS of each round's assignment (with its own cluster means), and the
 # number of eruptions that changed cluster from one round to the next.
@@ -719,12 +709,36 @@ wss_round_plot <- tibble(round = seq_len(n_rounds), wss = round_wss) |>
 :::
 
 ::: {.panel-tabset}
-#### Rounds
-```{r iterations-figure}
+#### Round 1
+```{r round-1-figure}
 #| echo: false
-#| fig-width: 9
-#| fig-height: 4.3
-iterations_plot
+#| fig-width: 5.5
+#| fig-height: 4.2
+round_plots[[1]]
+```
+
+#### Round 2
+```{r round-2-figure}
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 4.2
+round_plots[[2]]
+```
+
+#### Round 3
+```{r round-3-figure}
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 4.2
+round_plots[[3]]
+```
+
+#### Round 4
+```{r round-4-figure}
+#| echo: false
+#| fig-width: 5.5
+#| fig-height: 4.2
+round_plots[[4]]
 ```
 
 #### Within-cluster sum of squares
