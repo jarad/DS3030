@@ -1,5 +1,5 @@
 ---
-title: "Review: After Exam 2"
+title: "Post-Exam 2 review"
 format:
   revealjs:
     slide-number: true
@@ -20,19 +20,13 @@ format:
         .reveal .panel-tabset .tab-content { margin-top: 0.2em; }
         .reveal .panel-tabset .tab-content p { margin: 0; }
         .reveal .panel-tabset .tab-content img { display: block; margin: 0 auto; width: auto; max-height: 420px; }
-        .reveal .panel-tabset .tab-content.square-tabs img { max-height: 460px; }
-        .reveal .panel-tabset .tab-content.tall-tabs img { max-height: 560px; }
-        .reveal .panel-tabset .tab-content.mid-tabs img { max-height: 520px; }
-        .reveal .panel-tabset .tab-content.fig-tabs img { max-height: 530px; }
-        .reveal .panel-tabset .tab-content.sq-tabs img { max-height: 580px; }
-        .reveal .panel-tabset .tab-content.round-tabs img { max-height: 560px; }
-        .reveal .panel-tabset .tab-content.wide-tabs img { max-width: none; max-height: 560px; }
-        .reveal section:has(> .panel-tabset) > p { font-size: 0.7em; }
+        .reveal .panel-tabset .tab-content.h540 img { max-height: 540px; }
+        .reveal .panel-tabset .tab-content.h520 img { max-height: 520px; }
         .reveal .columns { align-items: flex-start; }
         .reveal .columns .column ul, .reveal .columns .column ol { font-size: 0.8em; }
-        .reveal .columns .panel-tabset .tab-content img { max-width: 100%; height: auto; max-height: 400px; }
-        .reveal .columns pre { margin: 0; }
-        .reveal .columns pre code { max-height: none; }
+        .reveal .two-col ul ul { column-count: 2; column-gap: 2em; }
+        .reveal .two-col ul ul { margin-top: 0; }
+        .reveal .two-col ul ul li { break-inside: avoid; margin: 0 0 0.3em 0; }
         .reveal pre { margin: 0; }
         .reveal pre code { max-height: none; }
         .reveal .code-small pre { font-size: 0.42em; }
@@ -51,733 +45,851 @@ execute:
 
 ## Today
 
-<!-- derived-from: 08-trees/20-bagging-and-random-forests.qmd @ 60e3dc3 -->
-<!-- derived-from: 08-trees/30-boosting.qmd @ 73d4793 -->
-<!-- derived-from: 08-trees/10-decision-trees.qmd @ 5524cc4 -->
-<!-- derived-from: 09-svm/10-maximal-margin-classifier.qmd @ ac7908e -->
-<!-- derived-from: 09-svm/20-support-vector-classifier.qmd @ e75979c -->
-<!-- derived-from: 09-svm/30-support-vector-machines.qmd @ e75979c -->
-<!-- derived-from: 12-unsupervised/10-k-means-clustering.qmd @ 90c9fdb -->
-<!-- derived-from: 12-unsupervised/20-hierarchical-clustering.qmd @ 90c9fdb -->
-<!-- derived-from: 02-learning/10-overview.qmd @ e171373 -->
-<!-- derived-from: 02-learning/20-regression.qmd @ ff7d57e -->
-<!-- derived-from: 03-regression/30-feature-engineering.qmd @ 7906abe -->
-<!-- derived-from: 03-regression/40-flexibility.qmd @ e171373 -->
-<!-- derived-from: 06-regularization/20-ridge-regression.qmd @ 1ffd3f0 -->
-<!-- derived-from: 06-regularization/30-lasso.qmd @ bbebcf9 -->
-<!-- derived-from: 04-classification/60-qda-naive-bayes.qmd @ d00a0af -->
-<!-- derived-from: 02-learning/30-classification.qmd @ e171373 -->
+<!-- derived-from: review/20-after-exam-2.qmd @ 49583c1 -->
 
 ::: {.columns}
 ::: {.column style="width: 52%; font-size: 0.85em"}
-- Random forests
-  - Averaging and bagged trees
-  - Out-of-bag error
-  - Split restriction and $m$
-- Boosting
-  - Algorithm and residuals
-  - Shrinkage, depth, overfitting
+- Tree ensembles
+  - Random forests
+  - Boosting
 - Support vector machines
-  - Margin and soft margin
-  - Budget and `cost`
-  - Kernels and the radial kernel
+  - Support vector classifier
+  - Radial kernel
+- Bias-variance trade-off
+  - Fixed-point decomposition
+  - Repeated-sample study
+  - Regression and classification curves
+  - Flexibility knobs
+  - Choosing flexibility
 :::
 ::: {.column style="width: 48%; font-size: 0.85em"}
-- Bias and variance
-  - Expected test error
-  - Flexibility of each method
-- K-means clustering
-  - Steps and local optima
-  - Larger $K$
-- Hierarchical clustering
-  - Dendrogram and cutting
-  - Four linkages
+- Classifier comparison
+  - Tuned fits and test error rates
+  - Method choice
+- Clustering
+  - K-means
+  - Hierarchical clustering
+  - Cluster count
+  - Agreement
 :::
 :::
 
 ::: notes
-Review for Wednesday 2026-12-09, 50 minutes, on everything taught after Exam 2, ahead of the final. It is an overview of slides the students have already seen, reused from the lecture decks of the chapters named in the provenance comments above, plus one new section, Bias and variance, which has no lecture of its own. The Bias and variance section is new content, authorized for this review; its slides are tagged in the outline and each qualitative statement in its tables is backed by a sentence in a notes chapter, cited in the outline. Several slides here were not reached in class (the radial kernel, the budget and cost), which is why they are included at overview level.
+Review for the final, 50 minutes, on the methods taught since Exam 2, plus the one new measurement, the bias-variance trade-off of each supervised method on real data. Three datasets carry the review: hotel bookings (tree ensembles and the bias-variance study), credit applicants (support vector machines and the classifier comparison) and Old Faithful eruptions (clustering).
 
-Timing, about 50 minutes with the title and this agenda (0.5): Random forests 8, Boosting 8, Support vector machines 11, Bias and variance 9, K-means clustering 7, Hierarchical clustering 6, Conclusion 1. That leaves no slack, so drop the optional slides, in this order: the earlier-lectures table in Bias and variance (1.5), the Correlated trees slide (1), Tree depth (1), Random starts (1.5). Bias and variance comes after the supervised methods, which it needs, and before the clustering parts, because clustering has no response and so no test error.
+Timing, about 50 minutes: title and Today 1, Tree ensembles 7, Support vector machines 5, Bias-variance trade-off 17, Classifier comparison 7, Clustering 12, Conclusion 1. The drop order if short is in the outline file: the repeated-sample study code, the tuning code of the support vector machine, Averaging, the credit Data visualization, Fitting a decision tree, and last the K-means objective, which defines K, C_k and WSS for the later clustering slides.
 :::
 
-# Random forests
+# Tree ensembles
 
 ::: notes
-A single tree has high variance: trees fit to different training samples differ. Bagging averages many large trees, each fit to a bootstrap sample, to remove variance. A random forest also restricts each split to m randomly chosen explanatory variables, which decorrelates the trees. The data are the concrete specimens of the tree lectures, 700 training and 305 test specimens, response compressive strength.
+Question: how well can the details of a booking predict the price a resort hotel charges for the room, and how do a single tree, a random forest and boosting differ in what they fit? A random forest averages many nearly full trees, which reduces variance. Boosting adds small trees one after another, each fit to the residuals of the trees before it, which reduces bias.
+:::
+
+## Hotel bookings
+
+::: {.two-col}
+::: {style="font-size: 0.75em"}
+- Response: `price`
+- Explanatory variables ($p = 11$):
+  - `arrival_day`
+  - `lead_time`
+  - `nights`
+  - `adults`
+  - `children`
+  - `meal`
+  - `market_segment`
+  - `room`
+  - `customer_type`
+  - `requests`
+  - `parking`
+:::
+:::
+
+::: {style="font-size: 0.75em; margin-top: 1em"}
+- Training bookings: 500
+- Test bookings: 1,000
+:::
+
+::: notes
+modeldata::hotel_rates records 15,402 bookings of one hotel in Portugal, the "Resort Hotel", with arrival dates from July 2016 to August 2017. The response is avg_price_per_room, the average price of the room per night, called price here; the documentation gives no currency. The 2 bookings of room type b are dropped, leaving 15,400. arrival_day is the day of the year of arrival, lead_time the days from booking to arrival, nights the length of the stay, adults and children (children and babies) the size of the party, meal, market_segment, room (the reserved room type, a letter) and customer_type are categorical, and requests and parking are the numbers of special requests and of parking spaces asked for. The 1,000 test bookings are used only to evaluate fits. The other 14,400 are the remaining bookings, from which every training sample in this review is drawn. The training bookings are a random sample of n = 500 of them, small enough that the methods' variance shows.
+:::
+
+## Data visualization
+
+::: {.panel-tabset .h540}
+
+### Season
+
+![](../_freeze/review/20-after-exam-2/figure-html/season-figure-1.png)
+
+### Room type
+
+![](../_freeze/review/20-after-exam-2/figure-html/room-figure-1.png)
+
+:::
+
+::: notes
+The tabs plot the price against the day of arrival and by reserved room type, for the remaining bookings. The price follows the season (July and August pool two years): the mean price is highest for arrivals in August, 198, and lowest in November, 53, with a steep rise from June into August. At any one time of year the prices still spread widely. Room type a, the most common (8,018 bookings), has median price 65; types g and h have medians of 171 and 199. A curve in one variable and a shift by another is the kind of structure trees find without features built by hand.
+:::
+
+## Fitting a decision tree
+
+```r
+# Full tree, pruned at the cp with the smallest 10-fold CV error.
+full_tree <- rpart(price ~ ., data = train, control = full_control)
+cp_table <- full_tree$cptable
+cp_best <- cp_table[which.min(cp_table[, "xerror"]), "CP"]
+tree <- prune(full_tree, cp = cp_best)
+
+# Its number of leaves and its test MSE.
+c(leaves = sum(tree$frame$var == "<leaf>"),
+  test_mse = mse(test$price, predict(tree, test)))
+```
+
+```
+  leaves test_mse 
+  22.000 1096.678 
+```
+
+::: notes
+A decision tree divides the values of the explanatory variables into rectangular regions and predicts the mean training response in each. Recursive binary splitting grows a full tree, which is pruned by cost complexity; rpart()'s cp is alpha divided by the root node's RSS, chosen by 10-fold cross-validation. Its predictions are step functions, and it has high variance: another training sample can change the first splits and every region below them. full_control, the full tree grown until no split is possible, and mse() are defined in the chapter's helper callout.
 :::
 
 ## Averaging
 
-::: {style="font-size: 0.75em"}
-$$
-\begin{aligned}
-Var\left[\frac{1}{B}\sum_{b=1}^B \widehat f_b(x)\right]
-&= \frac{1}{B^2}\left\{\sum_{b=1}^B Var\left[\widehat f_b(x)\right] + \sum_{b \ne b'} Cov\left[\widehat f_b(x), \widehat f_{b'}(x)\right]\right\} \\
-&= \frac{B\sigma^2 + B\left(B - 1\right)\rho\sigma^2}{B^2}
-= \rho\sigma^2 + \frac{1 - \rho}{B}\sigma^2.
-\end{aligned}
-$$
-:::
-
-::: {style="font-size: 0.7em"}
-- $B$ — number of predictions averaged, $b = 1, \ldots, B$
-- $\sigma^2$ — variance of one prediction at $x$
-- $\rho$ — correlation between two of them
-:::
-
-::: notes
-Trees fit to different training samples differ, in their regions and in their predictions, so a single tree has high variance. The variance of an average of B predictions follows from the variance and correlation of the predictions it averages. Let the B predictions at the same x each have variance sigma squared, with correlation rho between any two; sigma squared is the variance of one prediction at x in this lecture, not the error variance of a regression model. With independent predictions, rho = 0, the variance falls like 1/B. With correlated ones it falls toward rho sigma squared, the term that does not depend on B.
-:::
-
-## Bagged trees
-
-::: {style="font-size: 0.75em"}
-$$\widehat f_{\text{bag}}(x) = \frac{1}{B}\sum_{b=1}^B \widehat f^{*b}(x),$$
-:::
-
-::: {style="font-size: 0.7em"}
-- $\widehat f^{*b}(x)$ — prediction at $x$ of the tree fit to bootstrap sample $b$
-- $\widehat f_{\text{bag}}(x)$ — bagged prediction
+::: {style="font-size: 0.8em"}
+$$\rho\sigma^2 + \left(1 - \rho\right)\sigma^2/B$$
 :::
 
 ::: {.fragment}
 ::: {style="font-size: 0.7em"}
-- Trees grown full, not pruned
+- Variance of the average of $B$ predictions
+- $\sigma^2$ — variance of one tree's prediction
+- $\rho$ — correlation of two trees' predictions
 :::
 :::
 
 ::: notes
-There is one training sample, not B. Bagging, short for bootstrap aggregation, makes B training samples from it by resampling: each bootstrap sample draws n observations from the n training observations at random with replacement, so it leaves out about 1/e, 36.8%, of them. Bagging fits a tree to bootstrap sample b, for b = 1, ..., B, and predicts with their average; the star marks a quantity computed from a bootstrap sample. The trees are grown full and not pruned: each has low bias and high variance, and the average removes much of the variance. Adding trees does not overfit; the error levels off once the second term of the variance is small.
+B predictions with variance sigma squared and pairwise correlation rho average to this variance: more trees remove the second term, never the first. Here sigma squared and rho are the variance of one tree's prediction and the correlation of two trees' predictions, not the error variance. Each split of a random forest may use only m of the p explanatory variables, drawn at random, which makes the trees less correlated and so lowers rho sigma squared; m = p is bagging. Each training observation is left out of about 1/e of the bootstrap samples, and the trees that never saw it give its out-of-bag (OOB) prediction, so the OOB error estimates the test error without refitting.
 :::
 
-## Out-of-bag and test error
+## Fitting a random forest
 
-![](../_freeze/08-trees/20-bagging-and-random-forests/figure-html/oob-figure-1.png){height=560}
+```r
+# Random forest: 500 trees (the default), m = floor(p / 3) per split.
+forest <- randomForest(price ~ ., data = train)
+forest
+```
+
+```
+
+Call:
+ randomForest(formula = price ~ ., data = train) 
+               Type of random forest: regression
+                     Number of trees: 500
+No. of variables tried at each split: 3
+
+          Mean of squared residuals: 977.6934
+                    % Var explained: 77.46
+```
 
 ::: notes
-The observations a bootstrap sample leaves out give each training observation an out-of-bag (OOB) prediction: the average of only the trees that never saw it. The OOB error comes from the bagged fit itself, with no refitting, so it estimates the test error the way cross-validation did for single models. The figure plots the OOB MSE and the test MSE of the first k trees against k. With 300 trees the OOB MSE is 27.0 and the test MSE 26.8. The OOB MSE is above the test MSE at every k from 15 to 300, by up to 6.9, most for few trees, where each specimen's OOB prediction averages only a handful of trees.
+The printout's mean of squared residuals is the OOB MSE, 978, with m = 3; the test MSE is 862. m is the tuning parameter, chosen by the OOB error. B only needs to be large enough: adding trees does not overfit.
 :::
 
-## Correlated trees
+## Fitting boosting
 
-![](../_freeze/08-trees/20-bagging-and-random-forests/figure-html/root-figure-1.png){height=540}
+```r
+# 10-fold CV for B up to B_max with nu = 0.1 and depth 3.
+params <- xgb.params(learning_rate = 0.1, max_depth = 3, nthread = 1)
+cv <- xgb.cv(params, d_train, nrounds = B_max, nfold = 10, verbose = FALSE)
+cv_mse <- cv$evaluation_log$test_rmse_mean^2 +
+  0.9 * cv$evaluation_log$test_rmse_std^2
+
+# The B with the smallest CV MSE, refit to the training bookings.
+B_cv <- which.min(cv_mse)
+boost <- xgb.train(params, d_train, nrounds = B_cv)
+B_cv
+```
+
+```
+[1] 463
+```
 
 ::: notes
-The figure counts the first split of each tree in two forests of 500 trees fit to all the training specimens with randomForest(): bagging, which may split on any of the 8 explanatory variables, and the random forest with randomForest()'s default m, 2. In bagging, 96% of the trees split first on age; in the random forest, 28% do. Bagged trees are fit to overlapping samples of the same training data and nearly all begin with the same split, so they are correlated and the rho sigma squared term remains.
+Boosting starts from a constant fit, fits a tree of depth delta to the current residuals, adds nu times its predictions to the fit, updates the residuals, and repeats B times. The shrinkage nu (learning_rate) and the depth delta (max_depth) are fixed in advance; the number of trees B (nrounds) is chosen by cross-validation, because boosting overfits when B is too large. CV(10)(B) is smallest at B = 463 of the 2,000 tried. d_train, the training bookings as xgboost's matrix of features, and B_max are defined in the chapter's callout. The refit model has test MSE 605, against 862 for the forest, 1,097 for the pruned tree with 22 leaves, and 3,959 for predicting every test booking by the mean training price.
 :::
 
-## Split restriction
+## Ensemble summary
 
-::: {style="font-size: 0.8em"}
-- At each split, a tree may use only $m$ of the $p$ explanatory variables, chosen at random anew for that split
-  - $p$ — number of explanatory variables
-  - $m \le p$ — number tried at each split
-:::
+::: {.auto-table}
 
-::: {.fragment}
-::: {style="font-size: 0.8em"}
-- $m = p$ is bagging
-:::
-:::
-
-::: {.fragment}
-::: {style="font-size: 0.8em"}
-- Default `randomForest()`: $m = \lfloor p/3 \rfloor$ for a numeric response
-:::
-:::
-
-::: notes
-The random subset of explanatory variables is the one change a random forest makes to bagged trees. A strong explanatory variable such as age is not available at many splits, including the first split of many trees, so the trees differ more, at the cost of some accuracy in each tree. For the 8 concrete explanatory variables the default is m = 2. For these data the restriction lowers the correlation between trees, from 0.09 to 0.04, and raises the variance of one tree, from 62 to 105; the part that no number of trees removes, rho sigma squared, falls from 5.8 to 4.4 (these are for trees fit to half the training sample, across overlapping halvings, and say nothing about bias). The restriction also changes each tree: a single tree has mean test MSE 68.2 with m = p and 111.9 with m = 2.
-:::
-
-## Choosing $m$
-
-![](../_freeze/08-trees/20-bagging-and-random-forests/figure-html/mtry-figure-1.png){height=560}
-
-::: notes
-The OOB MSE chooses m without the test data. The figure plots the OOB and test MSE of a forest of 500 trees for each m from 1 to 8. The OOB MSE is smallest at m = 5, 26.6, and that forest's test MSE is 26.7. With m = 1 each split is on one variable chosen at random, and both errors are highest, 56.2 and 58.7. Every m from 3 to 8 has an OOB MSE within 5% of the smallest, so the choice among them matters little. The default m = 2 predicts worse than bagging here, mostly through bias: with m = 2 a tree often cannot split on the variables that matter most, and averaging does not remove that.
-:::
-
-# Boosting
-
-::: notes
-Boosting also combines many trees, but grows small ones, one after another, each fit to the residuals of the trees before it, instead of averaging large trees grown in parallel. Bagging and random forests reduce variance; boosting reduces bias. Same concrete data and split as the forests.
-:::
-
-## Algorithm
-
-::: {.incremental style="font-size: 0.6em"}
-1. Set $\widehat f_0(x) = 0$ and $r_i = y_i$ for $i = 1, \ldots, n$.
-2. For $b = 1, \ldots, B$:
-    a. fit a tree $\widehat f^b$ of depth $\delta$ to the residuals $r_1, \ldots, r_n$;
-    b. add a shrunken copy of it to the fit, $\widehat f_b(x) = \widehat f_{b-1}(x) + \nu\,\widehat f^b(x)$;
-    c. update the residuals, $r_i \leftarrow r_i - \nu\,\widehat f^b(x_i)$, so that $r_i = y_i - \widehat f_b(x_i)$.
-3. Predict with the boosted model $\widehat f_B(x) = \sum_{b=1}^B \nu\,\widehat f^b(x)$.
-:::
-
-::: {.fragment}
-::: {style="font-size: 0.6em"}
-- $x_i$, $y_i$ — explanatory variables and response of observation $i$; $n$ — number of observations
-- $B$ — number of trees, indexed $b$
-- $\widehat f^b(x)$ — prediction at $x$ of the $b$th tree; $\widehat f_b(x)$ — boosted model after $b$ trees
-- $\nu$, $0 < \nu \le 1$ — shrinkage (learning rate)
-- $\delta$ — depth of each tree; $\delta = 1$ is a stump
-- $r_i$ — current residual of observation $i$
-:::
-:::
-
-::: notes
-Boosting builds many small trees, one after another. Each tree is fit to the residuals of the fit so far, not to the response. The prediction is the sum of the trees' predictions, each multiplied by a small shrinkage nu, so every tree corrects only part of what is left, and learns what the earlier trees missed. The tree at step b depends on the trees before it through the residuals, so the trees are grown in sequence. The three tuning parameters are the number of trees B, the shrinkage nu, also called the learning rate, and the depth delta of each tree; delta = 1 is a stump. The next slide plots the residuals r_i after b trees.
-:::
-
-## Residuals
-
-::: {.panel-tabset .mid-tabs}
-
-### No trees
-
-![](../_freeze/08-trees/30-boosting/figure-html/residual-0-figure-1.png)
-
-### 1 tree
-
-![](../_freeze/08-trees/30-boosting/figure-html/residual-1-figure-1.png)
-
-### 10 trees
-
-![](../_freeze/08-trees/30-boosting/figure-html/residual-10-figure-1.png)
-
-### 100 trees
-
-![](../_freeze/08-trees/30-boosting/figure-html/residual-100-figure-1.png)
-
-### 1,000 trees
-
-![](../_freeze/08-trees/30-boosting/figure-html/residual-1000-figure-1.png)
+|Method        |Trees             |Each tree is fit to   |Combination  |Tuning parameters                  |Mainly reduces |
+|:-------------|:-----------------|:---------------------|:------------|:----------------------------------|:--------------|
+|Decision tree |one, pruned       |the training data     |none         |`cp` (by CV)                       |&ndash;        |
+|Random forest |many, nearly full |a bootstrap sample    |average      |$m$ (by OOB); $B$ large enough     |variance       |
+|Boosting      |many, small       |the current residuals |shrunken sum |$B$ (by CV); $\nu$, $\delta$ fixed |bias           |
 
 :::
 
 ::: notes
-The tabs plot the residuals r_i of the Algorithm slide for the training specimens against age: at the start, the strengths (step 1), and then after 1, 10, 100, and 1,000 trees of depth 4, each tree's predictions multiplied by the shrinkage nu = 0.1 before they are added. The first tab is the data: strength rises steeply with age over the first month. The fit after one tree is nu = 0.1 times that tree's predictions, so no residual moves by more than 7.5 MPa, and the training MSE falls from 1,549.0 to 1,268.9. The first trees mostly raise the overall level from 0. By 100 trees the rise with age is gone from the residuals, and after 1,000 trees the training MSE is 0.42.
+A forest's trees are grown independently and averaged, which reduces variance; boosting's trees are each fit to what the trees before it got wrong, which reduces bias.
 :::
 
-## Shrinkage
+## Fitted curves
 
-![](../_freeze/08-trees/30-boosting/figure-html/shrinkage-figure-1.png){height=560}
+::: {.panel-tabset .h540}
 
-::: notes
-The figure plots the test MSE of the boosted model after b trees against b, for nu = 0.5, 0.1, and 0.01, each with trees of depth 4, with the random forest's test MSE as a dashed line. The smaller the shrinkage, the more trees the model needs. With nu = 0.5 the test MSE is smallest, 21.0, after 83 trees; with nu = 0.1 it is smallest, 23.9, after 573; with nu = 0.01 it is 23.7 after 5,000 trees, and still falling. The shrinkage controls how fast the model learns: each tree corrects only a fraction nu of what it estimates. As a large lambda does in ridge regression and the lasso, a small nu holds the fit near its starting point, and more trees let it move further from it.
+### Tree
+
+![](../_freeze/review/20-after-exam-2/figure-html/curve-tree-figure-1.png)
+
+### Random forest
+
+![](../_freeze/review/20-after-exam-2/figure-html/curve-forest-figure-1.png)
+
+### Boosting
+
+![](../_freeze/review/20-after-exam-2/figure-html/curve-boost-figure-1.png)
+
 :::
 
-## Tree depth
-
-![](../_freeze/08-trees/30-boosting/figure-html/depth-figure-1.png){height=560}
-
 ::: notes
-The figure plots the test MSE against the number of trees for depths 1, 2, 4, and 8, each with nu = 0.1. Deeper trees learn faster. The test MSE is smallest after 226 trees of depth 8 (28.2), 573 of depth 4 (23.9), and 4,626 of depth 2 (28.1). The curves for depths 1 and 2 are still falling at 5,000 trees, but slowly. Depth 4 has the smallest test MSE, and depth 8 reaches its smallest value first and then stays within 1% of it up to 5,000 trees. Each leaf of a tree of depth delta is reached through at most delta splits, so the boosted model can represent interactions among at most delta explanatory variables; stumps give an additive model.
-:::
-
-## Overfitting
-
-![](../_freeze/08-trees/30-boosting/figure-html/overfitting-figure-1.png){height=560}
-
-::: notes
-The figure plots the test MSE for nu = 0.5 and nu = 0.1, at depth 4, against the number of trees on a linear axis. Both curves reach a smallest value and then rise. With nu = 0.5, the test MSE rises 8% from its smallest value, after 83 trees, to 5,000 trees; with nu = 0.1 it rises 2% from its smallest value, after 573 trees. The training MSE with nu = 0.5 falls to 0.28 and stays there, while its test MSE is 22.6: the late trees fit what is left of the training residuals, which does not carry over to the test specimens. Bagging's test error levels off instead. Boosting overfits when B is too large, so B must be chosen, by cross-validation; a smaller nu makes the rise slower. These curves use the test specimens for teaching only and choose nothing.
+Each tab plots a fit's prediction against the day of arrival for one typical booking: every other explanatory variable is set to its most common value (categorical) or its median (numeric) among the training bookings. The points are the training bookings with the typical room type and party size. The pruned tree predicts 8 different prices over the year, a few flat steps. The forest averages 500 trees whose steps fall in different places, so its curve is smoother. Boosting's curve is a sum of 463 shrunken trees of depth 3. All three are step functions of the day of arrival, since every tree is. At the end of the year the price jumps: the remaining bookings arriving on December 28 to 31 have mean price 157, against 59 earlier in December. The tree's curve jumps from 54 on December 27 to 182 on December 31 and boosting's from 70 to 191; the forest's rises less, from 66 to 95.
 :::
 
 # Support vector machines
 
 ::: notes
-Support vector machines classify by finding a boundary that separates the classes in the space of the features, with as wide a margin as possible. The maximal margin classifier needs separable classes; the support vector classifier lets observations violate the margin, at a price; the support vector machine replaces the flat boundary with a curved one by means of kernels. Several of these slides were not reached in class, which is why the budget, the cost and the radial kernel are here.
+Question: can the information on a credit application predict whether the credit turned out good or bad, and how much does a curved boundary add to a flat one? The support vector machines of this course classify, so the comparison that includes them needs a response with two classes. The maximal margin classifier separates two classes by the hyperplane with the widest margin and exists only when the classes are separable; the support vector classifier is the version for overlapping classes.
 :::
 
-## Margin
+## Credit applicants
 
-![](../_freeze/09-svm/10-maximal-margin-classifier/figure-html/margin-one-figure-1.png){height=520}
-
-::: {style="font-size: 0.7em"}
-Margin $= \min_i y_i f(x_i)$, with a unit normal vector
+::: {.two-col}
+::: {style="font-size: 0.75em"}
+- Response: `Status`
+- Explanatory variables ($p = 13$):
+  - `Seniority`
+  - `Age`
+  - `Time`
+  - `Income`
+  - `Expenses`
+  - `Assets`
+  - `Debt`
+  - `Amount`
+  - `Price`
+  - `Home`
+  - `Marital`
+  - `Records`
+  - `Job`
+:::
 :::
 
-::: notes
-The figure shows two species of flea beetle, two joint measurements, and one separating line with dashed lines parallel to it through the beetles closest to it. A hyperplane is the set where f(x) = beta_0 + beta transposed x = 0; the sign of f(x) says which side x is on, and when the squared betas sum to 1, f(x) is the signed distance from x to it. Coding the classes y_i = plus or minus 1 makes y_i f(x_i) > 0 the condition for a hyperplane to separate them. The margin of a separating hyperplane is the smallest distance from it to any training observation. The maximal margin hyperplane is the separating hyperplane with the largest margin: the one farthest from the training observations of both classes.
-:::
-
-## Optimization problem: maximal margin
-
-::: {style="font-size: 0.8em"}
-Maximal margin hyperplane: the separating hyperplane with the largest margin
-
-$$
-\begin{aligned}
-\underset{\beta_0, \beta_1, \ldots, \beta_p, M}{\text{maximize}} \quad & M \\
-\text{subject to} \quad & \sum_{j=1}^p \beta_j^2 = 1, \\
-& y_i\left(\beta_0 + \beta_1 x_{i1} + \cdots + \beta_p x_{ip}\right) \ge M
-\quad \text{for all } i = 1, \ldots, n,
-\end{aligned}
-$$
-:::
-
-::: {.incremental style="font-size: 0.7em"}
-- $M$ — margin
-- $\sum_j \beta_j^2 = 1$: $\beta_0 + \beta^\top x_i$ is the signed distance from $x_i$ to the hyperplane
-- $y_i\left(\beta_0 + \beta^\top x_i\right) \ge M$: observation $i$ on its own class's side, at distance at least $M$
+::: {style="font-size: 0.75em; margin-top: 1em"}
+- Training applicants: 3,039
+- Test applicants: 1,000
 :::
 
 ::: notes
-The maximal margin hyperplane solves the problem in the display, where M is the margin. The constraint that the squared betas sum to 1 makes beta a unit vector, so beta_0 + beta transposed x_i is the signed distance from x_i to the hyperplane. Without it, multiplying beta_0 and every beta_j by 2 would double the left side of the second constraint without moving the hyperplane, and M could be made as large as desired. The second constraint says that observation i is on its own class's side, at distance at least M. Maximizing M pushes that smallest distance, the margin, as high as it can go. The observations on the margin are the support vectors, and the fitted hyperplane depends on the training data only through them. Two limitations: when the classes overlap no solution exists, and moving, deleting or adding one observation near the boundary can move the hyperplane far.
+modeldata::credit_data holds 4,454 credit applications, 4,039 of them with every variable recorded, which are used here. The class is Status, good or bad, with bad coded y = 1 and good y = -1 for the support vector machines. The documentation describes none of the explanatory variables; the readings used, such as Seniority as years in the current job and Records as whether the applicant has records of past credit problems, are this review's reading of the names. A random 1,000 applicants are the test applicants; the other 3,039 are the training applicants, used to fit and tune every classifier.
 :::
 
-## Optimization problem: soft margin
+## Data visualization
 
-::: {style="font-size: 0.7em"}
-Support vector classifier, constraints for all $i = 1, \ldots, n$:
+::: {.panel-tabset .h540}
 
-$$
-\begin{aligned}
-\underset{\beta_0, \beta_1, \ldots, \beta_p, \epsilon_1, \ldots, \epsilon_n,
-M}{\text{maximize}} \quad & M \\
-\text{subject to} \quad & \sum_{j=1}^p \beta_j^2 = 1, \\
-& y_i\left(\beta_0 + \beta_1 x_{i1} + \cdots + \beta_p x_{ip}\right) \ge
-M(1 - \epsilon_i), \\
-& \epsilon_i \ge 0, \quad \sum_{i=1}^n \epsilon_i \le C,
-\end{aligned}
-$$
-:::
+### Seniority
 
-::: {.incremental style="font-size: 0.7em"}
-- $\epsilon_i$ — slack variable: violation of the margin, in units of $M$
-- $C \ge 0$ — budget: bounds the total slack
-- $\sum_j \beta_j^2 = 1$: $f(x_i) = \beta_0 + \beta^\top x_i$ is the signed distance to the hyperplane
-- $y_i f(x_i) \ge M(1 - \epsilon_i)$: distance on own side at least $M(1 - \epsilon_i)$; $\epsilon_i = 0$ is the maximal margin constraint
-:::
+![](../_freeze/review/20-after-exam-2/figure-html/seniority-figure-1.png)
 
-::: notes
-The support vector classifier, also called the soft margin classifier, allows each observation to violate the margin by an amount it pays for out of a fixed budget. The symbol epsilon_i is the slack variable of observation i, measured in units of the margin M (it is not the error term of regression), and C >= 0 is the budget, a tuning parameter that bounds the total slack. With epsilon_i = 0 the second constraint is the maximal margin constraint; 0 < epsilon_i <= 1 puts the observation inside the margin on the correct side; epsilon_i > 1 puts it on the wrong side of the hyperplane, misclassified, so at most C training observations are misclassified. The budget stops the slack from growing without limit: without it, every epsilon_i could be made large and M could be as large as desired. C = 0 gives the maximal margin classifier. e1071::svm() solves an equivalent penalty form with a tuning parameter cost, which works in the opposite direction: a larger cost gives a smaller budget and a margin no wider.
-:::
+### Job and records
 
-## Budget
-
-::: {.panel-tabset .mid-tabs}
-
-### `cost` = 0.01
-
-![](../_freeze/09-svm/20-support-vector-classifier/figure-html/budget-1-figure-1.png)
-
-### `cost` = 0.1
-
-![](../_freeze/09-svm/20-support-vector-classifier/figure-html/budget-2-figure-1.png)
-
-### `cost` = 1
-
-![](../_freeze/09-svm/20-support-vector-classifier/figure-html/budget-3-figure-1.png)
-
-### `cost` = 10
-
-![](../_freeze/09-svm/20-support-vector-classifier/figure-html/budget-4-figure-1.png)
+![](../_freeze/review/20-after-exam-2/figure-html/job-figure-1.png)
 
 :::
 
 ::: notes
-The tabs show support vector classifiers fit to the cats' heart and body weights (the sexes overlap, so no hyperplane separates them) with four values of cost, from small to large, each with its hyperplane, margins, and support vectors circled. A small cost makes slack cheap, which is a large budget C: with cost = 0.01 the margin is 17.7 standard deviations, every training cat is classified M, the more common sex, and the 62 support vectors are the 31 females and 31 males. As cost grows the margin narrows and the hyperplane turns to separate light from heavy cats, but it changes little from cost = 1 to 10. A small budget gives a narrow margin and few support vectors: low bias, high variance. A large budget gives a wide margin and many support vectors: low variance, more bias. The cost is chosen by 10-fold cross-validation.
+The tabs show the years in the current job by class, and the share of bad credits by type of job and by Records, for the training applicants. Of the training applicants, 25.8% have a bad credit. Those with a bad credit have been in their job for less time, a median of 2 years against 7. The share of bad credits is 52% among applicants with Records yes and 21% among the rest, and over both values of Records it is highest for part-time jobs. In both plots the classes overlap heavily: neither seniority nor job and records comes near separating them.
 :::
 
-## Kernel functions
+## Fitting a support vector classifier
 
-::: {style="font-size: 0.7em"}
-Support vector machine: the support vector classifier with a kernel
+```r
+# Support vector classifier: linear kernel, cost = 1.
+svc <- svm(Status ~ ., data = credit_train, kernel = "linear", cost = 1)
+c(support_vectors = svc$tot.nSV,
+  test_error = error_rate(credit_test$Status, predict(svc, credit_test)))
+```
+
+```
+support_vectors      test_error 
+       1397.000           0.185 
+```
+
+::: notes
+Each observation gets a slack, and the margin is maximized subject to a budget on the total slack. svm() solves the penalty form, minimizing one half of the squared norm of the weights plus cost times the total slack, so a large cost is a small budget and a narrow margin. Only the observations on or inside the margin or on the wrong side, the support vectors, determine the hyperplane. A margin is a distance, so svm() standardizes the features. cost is tuned by 10-fold cross-validation with tune(). The 13 explanatory variables become q = 23 features once the categorical ones are coded as dummy variables. error_rate() is defined in the chapter's helper callout.
 :::
 
-::: {style="font-size: 0.8em"}
-$$
-f(x) = w_0 + \sum_{i \in \mathcal{S}} \alpha_i K(x, x_i).
-$$
+## Radial kernel
+
+::: {style="font-size: 0.75em"}
+$$\widehat f(x) = \widehat w_0 + \sum_{i \in \mathcal{S}}\widehat\alpha_i K(x, x_i), \qquad K(x_i, x_{i'}) = \exp\left[-\gamma\sum_{j=1}^q\left(x_{ij} - x_{i'j}\right)^2\right],$$
 :::
 
 ::: {.fragment}
 ::: {style="font-size: 0.7em"}
-- $K(x_i, x_{i'})$ — kernel: a function of two observations that replaces the inner product
-- $\mathcal{S}$ — set of support vectors; $\alpha_i$ — weight of support vector $i$; $w_0$ — rescaled intercept
+- $\mathcal{S}$ — set of support vectors
+- $\widehat\alpha_i$ — weight of support vector $i$
+- $\widehat w_0$ — intercept
+- $x_{ij}$ — standardized value of feature $j$ for observation $i$
+- $K(x_i, x_{i'})$ — radial kernel
+- $q$ — number of features
+- $\gamma > 0$ — how fast the kernel falls with distance
 :::
 :::
 
 ::: notes
-The fitted support vector classifier is a sum over the support vectors of weights times the inner product of the new observation with each support vector; every other observation has weight 0, so a new observation is classified through its inner products with the support vectors alone. A kernel K(x_i, x_i') is a function of two observations that replaces the inner product. The support vector machine is the support vector classifier with a kernel, the display. The reason is that an inner product of enlarged features, for example all squares and products of the explanatory variables, can be computed from the original features, so the boundary curves without the enlarged features ever being computed. The next slide gives three kernels.
+A support vector machine replaces the inner product in the support vector classifier with a kernel. A new observation x* is classified by the sign of the fitted function at x*. The radial kernel is local: a support vector far from x* contributes almost nothing. A small gamma makes each support vector's influence wide and the boundary smooth; a large gamma makes it narrow, until the boundary is a set of islands around the training observations. The tuning parameters are cost and gamma, chosen together by 10-fold cross-validation over a grid. K is always written with its two arguments here, since K is also the number of clusters later in this review.
 :::
 
-## Kernel functions: three kernels
+## Fitting a support vector machine
 
-::: {style="font-size: 0.7em"}
-Linear (the inner product):
+```r
+# Support vector machine: radial kernel, svm()'s default cost and gamma.
+svm_radial <- svm(Status ~ ., data = credit_train, kernel = "radial")
+c(gamma = svm_radial$gamma,
+  support_vectors = svm_radial$tot.nSV,
+  test_error = error_rate(credit_test$Status,
+                          predict(svm_radial, credit_test)))
+```
+
+```
+          gamma support_vectors      test_error 
+   4.347826e-02    1.497000e+03    1.730000e-01 
+```
+
+::: notes
+With svm()'s defaults, the radial kernel's test error rate is 17.3% and the linear support vector classifier's 18.5%, against 24.3% for classifying every test applicant good. svm()'s default gamma is 1/23, one over the number of features. Neither is tuned yet; the classifier comparison tunes both.
 :::
 
-::: {style="font-size: 0.8em"}
-$$
-K(x_i, x_{i'}) = \sum_{j=1}^p x_{ij}x_{i'j}
-$$
+# Bias-variance trade-off
+
+::: notes
+New material: a measurement of the bias-variance trade-off of each supervised method on real data. The decomposition of the test MSE needs a quantitative response, so the study uses the hotel bookings, and it needs many observations from which to draw repeated training samples. For a class the error rate has no additive decomposition into a variance and a squared bias, so the classification study shows only the training and test error rates.
+:::
+
+## Training samples
+
+::: {.panel-tabset .h540}
+
+### Sample 1
+
+![](../_freeze/review/20-after-exam-2/figure-html/sample-1-figure-1.png)
+
+### Sample 2
+
+![](../_freeze/review/20-after-exam-2/figure-html/sample-2-figure-1.png)
+
+### Sample 3
+
+![](../_freeze/review/20-after-exam-2/figure-html/sample-3-figure-1.png)
+
+:::
+
+::: notes
+The study draws M = 40 training samples, each a different random n = 500 of the 14,400 remaining bookings; the tabs plot the first three. All three show the summer peak, but the individual points differ: the first two samples share only 15 of their 500 bookings. A method fit to each sample gives a different fitted function, and how much those fits differ at a given booking is the variance of the method's prediction there.
+:::
+
+## Fixed-point decomposition
+
+::: {style="font-size: 0.75em"}
+$$E\left[\left(Y_0-\widehat{f}(x_0)\right)^2\right] = Var\left[\widehat{f}(x_0)\right] + \left\{Bias\left[\widehat{f}(x_0)\right]\right\}^2 + Var[\epsilon],$$
 :::
 
 ::: {.fragment}
 ::: {style="font-size: 0.7em"}
-Polynomial of degree $d$, a positive integer:
+- $Y_0 = f(x_0) + \epsilon_0$ — new response at $x_0$
+- $E$, $Var$ — over training samples, with $x_0$ fixed
+- $Bias\left[\widehat{f}(x_0)\right] = E\left[\widehat{f}(x_0)\right] - f(x_0)$
+- $Var[\epsilon] = \sigma^2$ — irreducible error
+:::
 :::
 
-::: {style="font-size: 0.8em"}
-$$
-K(x_i, x_{i'}) = \left(1 + \sum_{j=1}^p x_{ij}x_{i'j}\right)^d.
-$$
+::: notes
+The Regression lecture decomposed the expected squared prediction error at a fixed value x0 of the explanatory variables. The new response Y0 has error epsilon0 independent of the training data; on the left the expectation is also over epsilon0. The irreducible error is the variance of the error, not the variance of one tree's prediction.
+:::
+
+## Repeated-sample study
+
+::: {style="font-size: 0.75em"}
+$$\bar f(x_i) = \frac{1}{M}\sum_{s=1}^M\widehat f^{(s)}(x_i), \qquad \text{Variance} = \frac{1}{|\mathcal{T}|}\sum_{i \in \mathcal{T}}\frac{1}{M}\sum_{s=1}^M\left[\widehat f^{(s)}(x_i) - \bar f(x_i)\right]^2,$$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.7em"}
+- $\mathcal{T}$ — test bookings, indexed by $i$
+- $s = 1, \ldots, M$ — training samples
+- $\widehat f^{(s)}(x_i)$ — prediction of test booking $i$ fit to sample $s$
+- $\bar f(x_i)$ — average prediction over the samples
+- $\text{Variance}$ — spread around the average, averaged over the test bookings
+:::
+:::
+
+::: notes
+A repeated-sample study estimates the terms of the decomposition at the test bookings. The prediction of test booking i is from one method, at one value of its tuning parameter, fit to sample s. Variance estimates the variance of the prediction averaged over the test bookings, for training samples drawn from the remaining bookings, with divisor M so low by a factor (M - 1)/M. Each sample is only n/N = 3.5% of its N = 14,400 bookings, so samples from the pool behave nearly like samples from the hotel's bookings at large. For a random forest the variance also includes the algorithm's own randomness, the bootstrap samples and the variables drawn at each split.
+:::
+
+## MSE minus variance
+
+::: {style="font-size: 0.75em"}
+$$\text{MSE} = \frac{1}{|\mathcal{T}|}\sum_{i \in \mathcal{T}}\frac{1}{M}\sum_{s=1}^M\left[y_i - \widehat f^{(s)}(x_i)\right]^2,$$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.75em"}
+$$\text{MSE} = \text{Variance} + \frac{1}{|\mathcal{T}|}\sum_{i \in \mathcal{T}}\left[y_i - \bar f(x_i)\right]^2.$$
 :::
 :::
 
 ::: {.fragment}
 ::: {style="font-size: 0.7em"}
-Radial, with $\gamma > 0$:
+- $\text{MSE}$ — test MSE, averaged over the samples
+- $y_i$ — price of test booking $i$
+- Last term — estimates the squared bias plus the irreducible error
 :::
+:::
+
+::: notes
+Write y_i minus the fit as the sum of y_i minus the average prediction and the average prediction minus the fit, and square: the cross term sums to zero over s, because the predictions average to f bar. The test bookings are never in a training sample, so y_i = f(x_i) + epsilon_i with epsilon_i independent of the samples, and the last term is the squared bias plus the irreducible error, plus Variance/M, which is ignored here; the Regression curves slide checks that it is small: in every fit, Variance/M is at most 5.3% of MSE minus Variance.
+:::
+
+## Squared bias versus irreducible error
 
 ::: {style="font-size: 0.8em"}
-$$
-K(x_i, x_{i'}) = \exp\left[-\gamma\sum_{j=1}^p\left(x_{ij} - x_{i'j}\right)^2\right].
-$$
-:::
-:::
-
-::: notes
-Three kernels, where x_ij is the value of explanatory variable j of observation i, standardized, and p is the number of explanatory variables. The linear kernel is the inner product, which gives back the support vector classifier. The polynomial kernel of degree d is the inner product of an enlarged set of features. The radial kernel, with gamma > 0, is the exponential of minus gamma times the squared distance between the two observations: it is 1 when x = x_i and falls toward 0 as x moves away, so a support vector far from a new observation contributes almost nothing and the radial kernel is local. Gamma sets how near: the kernel falls to 0.01 at distance the square root of log(100) over gamma, in standard deviations, so a large gamma makes each support vector's influence small in extent and a small gamma makes it wide.
-:::
-
-## Radial kernel: $\gamma$, cost = 10
-
-::: {.panel-tabset .fig-tabs}
-
-### $\gamma$ = 0.1
-
-![](../_freeze/09-svm/30-support-vector-machines/figure-html/gamma-1-figure-1.png)
-
-### $\gamma$ = 1
-
-![](../_freeze/09-svm/30-support-vector-machines/figure-html/gamma-2-figure-1.png)
-
-### $\gamma$ = 100
-
-![](../_freeze/09-svm/30-support-vector-machines/figure-html/gamma-3-figure-1.png)
-
-### $\gamma$ = 1000
-
-![](../_freeze/09-svm/30-support-vector-machines/figure-html/gamma-4-figure-1.png)
-
+- Cannot be estimated separately: needs $f(x_i)$, unknown
+- A difference in $\text{MSE} - \text{Variance}$ between two fits: the difference in their squared bias
+- The smallest $\text{MSE} - \text{Variance}$ over all fits: an estimated upper bound for $\sigma^2$
 :::
 
 ::: notes
-The data are Sacramento homes, in the city of Sacramento or in another city, by longitude and latitude; the Sacramento homes form a block in the west of the area, and no straight line separates them. The tabs show four support vector machines with the radial kernel, all with cost = 10, at four values of gamma, with their support vectors circled (156, 96, 350 and 581 of the 621 training homes, in the order of the tabs). At gamma = 0.1 each support vector's influence reaches 6.8 standard deviations, about the width of the whole area, and the boundary is a smooth oval: low variance, more bias. As gamma grows, the boundary follows the city's block more closely, and the training error rate falls from 6.3% to 0.0%. At gamma = 1000 the influence reaches only 0.07 standard deviations: the region classified Sacramento breaks into small islands around the training homes, and 581 of the 621 training homes are support vectors. That is low bias and high variance. Gamma = 100 with cost = 10, the pair cross-validation chooses, already has training error rate 0.0%: it sits at the edge of that overfitting regime.
+Separating the squared bias from the irreducible error would need f(x_i), the mean price at x_i, which is unknown, or several bookings with exactly the same x_i to measure sigma squared, which the data do not have. Every fit has the same sigma squared, so a difference in MSE minus Variance between two fits estimates the difference in their squared bias. A squared bias is at least 0, so the smallest MSE minus Variance over all the fits is an estimate of an upper bound for sigma squared. It is an estimate, with the sampling error of the 1,000 test bookings, and as the minimum over many fits it is biased low. The bound is for sigma squared averaged over the test bookings, since nothing requires it to be the same at every x.
 :::
 
-# Bias and variance
+## Study of a random forest
+
+```r
+# Each training sample's forest of 300 trees predicts the test bookings,
+# tree by tree.
+n_tree_study <- 300
+forest_runs <- map(samples, \(rows) {
+  fit <- randomForest(price ~ ., data = remaining[rows, ],
+                      ntree = n_tree_study)
+  predict(fit, test, predict.all = TRUE)
+})
+
+# Forest predictions: one column per training sample; the averages.
+pred <- sapply(forest_runs, \(run) run$aggregate)
+f_bar <- rowMeans(pred)
+c(variance = mean((pred - f_bar)^2),
+  mse = mean((test$price - pred)^2),
+  mse_minus_variance = mean((test$price - f_bar)^2))
+```
+
+```
+          variance                mse mse_minus_variance 
+          96.26048          828.84475          732.58426 
+```
 
 ::: notes
-The bias-variance trade-off for the regression and classification methods, in terms of model flexibility. Clustering is left out, since it is unsupervised and has no test error. The order: the expected test error decomposition, the generic picture, then for each method which tuning parameter sets its flexibility and what each end looks like, the post-Exam 2 methods first, with the test error against flexibility from each lecture's own figure.
+The chunk runs the study for one method, the random forest with randomForest()'s default m: each of the M training samples gets its own forest of 300 trees, which predicts the test bookings, and the three averages follow from the matrix of predictions. The other fits are made the same way, from the same M samples, on a grid of values of each method's tuning parameter: the tree pruned to at most L leaves, L = 2, 4, 8, ..., 256; the forest with m = 1, ..., 11; the default-m forests using only their first k trees; boosting with nu = 0.1 and delta = 3 using the first B trees of one run of 2,000; and boosting with B = 300 and several depths.
 :::
 
-## Expected test error
+## Prediction spread
 
-::: {style="font-size: 0.8em"}
-$$E\left[\left(Y_0-\widehat{f}(x_0)\right)^2\right] = Var\left[\widehat{f}(x_0)\right] + \left(Bias\left[\widehat{f}(x_0)\right]\right)^2 + Var[\epsilon]$$
-:::
+::: {.panel-tabset .h540}
 
-::: {.fragment}
-::: {style="font-size: 0.7em"}
-- $Var\left[\widehat{f}(x_0)\right]$ — variance of the estimate over training sets
-- $Bias\left[\widehat{f}(x_0)\right] = E\left[\widehat{f}(x_0)\right] - f(x_0)$ — bias
-- $Var[\epsilon]$ — irreducible error, with $Y_0 = f(x_0) + \epsilon_0$ a new response at $x_0$
-:::
-:::
+### Tree, 2 leaves
 
-::: notes
-Over different training data sets, we want to reduce the expected test MSE, which decomposes as in the display. A more flexible method follows the shape of the true f more closely, which lowers the bias, but it also responds more to whichever training data it was given, which raises the variance; a less flexible method does the reverse. The first two terms are the reducible error, the part a better choice of method can shrink. The third, the variance of the error, is the irreducible error: even knowing f exactly, the response still varies around it, so no model and no amount of data pushes the expected test MSE below it. For classification the tradeoff carries over: a more flexible classifier lowers the training error rate and eventually raises the test error rate. The display is at one point x0, averaged over training sets; averaging over x0 gives the expected test MSE.
-:::
+![](../_freeze/review/20-after-exam-2/figure-html/spread-small-figure-1.png)
 
-## Bias-variance tradeoff
+### Tree, 256 leaves
 
-![](../_freeze/02-learning/10-overview/figure-html/bias-variance-tradeoff-1.png){height=560 fig-align="center"}
-
-::: notes
-As flexibility increases, the squared bias decreases while the variance increases, and underneath both sits the irreducible error that no method removes. The sum of the three is the expected test error, and because one piece falls while another rises, that sum is typically U-shaped: the best method is neither the least nor the most flexible one available. The training error, by contrast, keeps falling as flexibility grows; the tree figure on the Flexibility and test error slide shows both. The figure is schematic: the curves are drawn, not estimated from data.
-:::
-
-## Flexibility knobs, after Exam 2
-
-::: {.auto-table}
-::: {style="font-size: 0.9em"}
-| Method | Flexibility is set by | Low end (high bias) | High end (high variance) |
-|:---------------------------|:-----------------------|:-------------------|:----------------------|
-| Decision tree | Leaves (pruning `cp`) | Few leaves (large `cp`) | Many leaves (small `cp`) |
-| Random forest | $m$, variables tried per split | Small $m$ | $m = p$ (bagging) |
-| Boosting | Trees $B$ | Few trees | Many trees |
-| | Depth $\delta$ | Stumps | Deep trees |
-| | Shrinkage $\nu$, at fixed $B$ | Small $\nu$ | Large $\nu$ |
-| Support vector classifier | `cost` | Small `cost` | Large `cost` |
-| Support vector machine, radial kernel | $\gamma$ | Small $\gamma$ | Large $\gamma$ |
-| | `cost` | Small `cost` | Large `cost` |
-:::
-:::
-
-::: notes
-Read across a row: the knob, then what each end looks like. Tree: a large cp prunes to few leaves, a small tree with high bias; the full tree fits the training data too closely, high variance. Random forest: the number of trees is not a flexibility knob, more trees never overfit, they only lower the variance toward the floor rho sigma squared; the knob is m. A small m means a tree often cannot split on the variables that matter most, which is bias averaging does not remove; m = p is bagging, whose trees are the most correlated, so the most variance is left that averaging cannot remove. Boosting has three knobs: with few trees the fit stays near its starting point, with too many trees it overfits; stumps are small trees with high bias, deep trees are large trees with low bias and high variance; at a fixed number of trees, a small nu holds the fit near its starting point and a large nu overfits sooner; nu and B trade off, since a small nu needs more trees, and on these data nu = 0.5 reaches the lowest test MSE of the two values shown, so a large nu is not worse everywhere. Support vector classifier: cost is the price of a margin violation, so it works opposite to the budget C; a small cost is a large budget and a wide margin, more bias and low variance, and a large cost is a narrow margin, low bias and high variance. Radial kernel: a small gamma gives a smooth, nearly linear boundary, too rigid; a large gamma gives islands around the training observations; a larger cost lets the fit bend further at the price of a narrower margin. The number of support vectors is large for both a rigid and an overfit fit (a wide margin leaves many observations inside it, and an island around each training home makes most of them support vectors), so the count alone does not say which end a fit is at.
-:::
-
-## Flexibility and test error
-
-::: {.panel-tabset .mid-tabs}
-
-### Tree
-
-![](../_freeze/08-trees/10-decision-trees/figure-html/size-figure-1.png)
+![](../_freeze/review/20-after-exam-2/figure-html/spread-large-figure-1.png)
 
 ### Random forest
 
-![](../_freeze/08-trees/20-bagging-and-random-forests/figure-html/mtry-figure-1.png)
+![](../_freeze/review/20-after-exam-2/figure-html/spread-forest-figure-1.png)
+
+:::
+
+::: notes
+The tabs show, for eight test bookings, the predictions of the M = 40 fits of three methods: a tree pruned to 2 leaves (a stump), a tree pruned to 256 leaves, and the default-m random forest. Each violin is one booking's 40 predictions. The stump predicts one of two values for each sample, and its eight violins nearly coincide: in 36 of the 40 samples all eight bookings fall in the same leaf. The tree of 256 leaves moves with the sample: the standard deviation of a booking's predictions over the samples, averaged over the eight, is 20, against 7 for the stump and 8 for the forest. A cross is one observed price, which includes its booking's error, so the distance from a violin's center to its cross does not by itself measure squared bias; averaged over all the test bookings, it measures squared bias plus irreducible error.
+:::
+
+## Regression curves
+
+::: {.panel-tabset .h520}
+
+### Tree
+
+![](../_freeze/review/20-after-exam-2/figure-html/bv-tree-figure-1.png)
+
+### Random forest
+
+![](../_freeze/review/20-after-exam-2/figure-html/bv-forest-figure-1.png)
+
+### Forest size
+
+![](../_freeze/review/20-after-exam-2/figure-html/bv-size-figure-1.png)
 
 ### Boosting
 
-![](../_freeze/08-trees/30-boosting/figure-html/overfitting-figure-1.png)
+![](../_freeze/review/20-after-exam-2/figure-html/bv-boost-figure-1.png)
+
+### Boosting depth
+
+![](../_freeze/review/20-after-exam-2/figure-html/bv-depth-figure-1.png)
+
+:::
+
+::: notes
+The tabs plot the test MSE, the variance, and their difference, the squared bias plus the irreducible error, against each method's tuning value. The dotted line is the smallest value of that difference over every fit in the study, 371 (from the Boosting fits), the estimated upper bound for sigma squared; it has a standard error of 28 over the test bookings and is an average over the year.
+
+Tree: from 2 to 256 leaves the variance rises from 108 to 807, and the squared bias plus irreducible error falls from 3,796 to 460; the test MSE is smallest, 1,187, at L = 32 leaves.
+
+Random forest: as m grows from 1 to p = 11 (bagging) the variance rises from 46 to 157 and the squared bias plus irreducible error falls from 1,894 to 515; the test MSE is smallest, 635, at m = 7. Even at its largest, the forest's variance is below the variance of every tree with 4 or more leaves.
+
+Forest size: adding trees lowers the variance, from 1,623 for one tree to 96 for 300, and the squared bias plus irreducible error varies over a range of only 36. The number of trees is not a flexibility knob, and the test MSE only falls as trees are added.
+
+Boosting: with few trees the fit is near the mean, with high bias and almost no variance. As B grows the squared bias plus irreducible error falls fast and the variance rises slowly; the test MSE is smallest, 581, at B = 200, and rises after it: boosting overfits when B is too large.
+
+Boosting depth: with B = 300 the variance rises with the depth, from 87 for stumps to 296 at depth 8. The squared bias plus irreducible error falls from 609 for stumps to about its smallest at depth 3 or 4, 402 and 397, and rises by depth 8 to 463: a more flexible fit is not always less biased on average. The test MSE is smallest at depth 3.
+
+The best test MSEs on the grids are 1,187 for the tree, 635 for the forest and 581 for boosting. Boosting has the smallest test MSE. At their best values, the forest has variance 113 and squared bias plus irreducible error 522; boosting has 164 and 417. Boosting reaches a smaller bias at the price of more variance; the forest keeps its variance low by averaging.
+
+By quarter, the upper bound for sigma squared is at most 103 for January to March and as large as 607 for July to September; the summer value may reflect bias as well as irreducible error.
+:::
+
+## Classification curves
+
+::: {.panel-tabset .h540}
+
+### Classification tree
+
+![](../_freeze/review/20-after-exam-2/figure-html/err-tree-figure-1.png)
 
 ### Support vector classifier
 
-![](../_freeze/09-svm/20-support-vector-classifier/figure-html/cv-figure-1.png)
+![](../_freeze/review/20-after-exam-2/figure-html/err-svc-figure-1.png)
 
-### Support vector machine
+### SVM, $\gamma$
 
-![](../_freeze/09-svm/30-support-vector-machines/figure-html/cv-figure-1.png)
+![](../_freeze/review/20-after-exam-2/figure-html/err-gamma-figure-1.png)
+
+### SVM, `cost`
+
+![](../_freeze/review/20-after-exam-2/figure-html/err-cost-figure-1.png)
 
 :::
 
 ::: notes
-Each tab is a figure from that method's own lecture, with a different flexibility knob on the horizontal axis, so the axes are not meant to match. Tree: the training MSE falls with every added leaf while the test MSE reaches its smallest value at 32 leaves and is higher for larger trees, the U shape. Random forest: flexibility rises with m; both errors are highest at m = 1, and from m = 3 to m = 8 the choice matters little here, so on these data the variance side of the trade barely appears, and bagging, m = p, is as good as any. Boosting: the test MSE against the number of trees for two shrinkage values; both curves reach a smallest value and then rise, and the larger nu rises more. These three use the test specimens for teaching only; in practice the tuning parameter is chosen by cross-validation or out-of-bag error. Support vector classifier: the cross-validation estimate against cost; it falls as cost grows from the wide margin, where every cat is classified M, and then stays nearly flat apart from a bump at cost = 0.18, because a linear boundary in two features has only three estimates and varies little. Support vector machine: the cross-validation estimate over the grid of cost and gamma; the corners show the two ways to go wrong, a small gamma too rigid for the city's block, and a large gamma overfitting with an island around each training home.
+The 3,039 training applicants serve as the applicant pool, the role the remaining bookings played: each of M = 40 training samples is n = 500 applicants drawn from the pool, its training error is the error rate on those n, and its test error the error rate on the test applicants. In every tab the training error falls as flexibility grows, so it cannot choose the flexibility; the test error falls and then rises wherever the method can overfit.
+
+Classification tree: the training error falls from 23.8% to 0.0%; the test error is smallest, 22.1%, at L = 8 leaves, and rises to 27.2% at 128.
+
+Support vector classifier: at cost = 0.001 the test error is 24.3%, the error rate of classifying every applicant good. It falls to 19.3% and rises by only 0.2 percentage points by cost = 100. A flat boundary in 23 features has 24 estimates, too few to overfit 500 applicants much, so only the bias side of the trade-off shows on these data.
+
+SVM, gamma: the test error is smallest, 20.3%, at gamma = 0.1. At the largest gamma the training error is 0.0% and the test error 24.3%: the boundary is islands around the training applicants.
+
+SVM, cost: at gamma = 1/23 the test error is smallest, 19.4%, at cost = 3.2, and rises to 26.9% at cost = 1,000, where the training error is 0.4%.
 :::
 
-## Flexibility knobs, earlier lectures
+## Flexibility knobs
+
+::: {.auto-table style="font-size: 0.75em"}
+
+|Method                    |Tuning parameter                  |High bias (less flexible)                      |High variance (more flexible)          |
+|:-------------------------|:---------------------------------|:----------------------------------------------|:--------------------------------------|
+|Decision tree             |`cp`, or the number of leaves $L$ |large `cp`, few leaves                         |`cp` = 0, the full tree                |
+|Random forest             |$m$, variables per split          |$m = 1$                                        |$m = p$, bagging                       |
+|Random forest             |$B$, number of trees              |not a knob: more trees lower the variance only |                                       |
+|Boosting                  |$B$, number of trees              |few trees                                      |many trees                             |
+|Boosting                  |$\delta$, depth                   |stumps                                         |deep trees                             |
+|Boosting                  |$\nu$, shrinkage                  |small $\nu$ (at fixed $B$)                     |large $\nu$ (at fixed $B$)             |
+|Support vector classifier |`cost` (budget $C$)               |small `cost`, large $C$, wide margin           |large `cost`, small $C$, narrow margin |
+|Support vector machine    |$\gamma$                          |small $\gamma$, smooth boundary                |large $\gamma$, islands                |
+|Support vector machine    |`cost`                            |small `cost`                                   |large `cost`                           |
+
+:::
+
+::: notes
+The table collects, for each supervised method of this review, the tuning parameters that set its flexibility and the end of each that gives high bias and the end that gives high variance. The high-variance end of the support vector classifier's cost did not appear on the credit applicants: at the largest cost tried its test error was only 0.2 percentage points above its minimum. The earlier methods have knobs of the same kind: the number of neighbors in KNN (flexibility rises as the number of neighbors falls), the degree of a polynomial, and the lambda of ridge regression and the lasso (flexibility rises as lambda falls).
+:::
+
+## Choosing flexibility
 
 ::: {.auto-table}
-::: {style="font-size: 0.9em"}
-| Method | Flexibility is set by | Low end (high bias) | High end (high variance) |
-|:---------------------------|:----------------------------|:-------------------|:----------------------|
-| Polynomial regression | Degree | Low degree | High degree |
-| KNN | $K$; flexibility is $1/K$ | Large $K$ | Small $K$ |
-| Ridge and lasso | $\lambda$; flexibility rises as $\lambda$ falls | Large $\lambda$ | Small $\lambda$ |
-| LDA versus QDA | Covariance matrix | LDA: shared | QDA: class-specific |
-:::
+
+|Method        |Tuning parameter |Chosen by         | Chosen| Study's best|
+|:-------------|:----------------|:-----------------|------:|------------:|
+|Decision tree |leaves $L$       |10-fold CV (`cp`) |     22|           32|
+|Random forest |$m$              |OOB error         |     10|            7|
+|Boosting      |$B$              |10-fold CV        |    463|          200|
+
 :::
 
 ::: notes
-The methods before Exam 2. Polynomial regression: every feature added is a turn of the flexibility dial, the training RSS can only fall, and the test MSE need not, because bias is traded for variance; a straight line misses a curve, and a high-degree curve nearly interpolates the training data. KNN: K is the flexibility dial and it runs backwards; K = 1 follows a single observation at each point, with enormous variance, and K = n makes the fit the overall mean, a flat line, with maximum bias and minimum variance. Ridge and lasso: the ridge estimator is biased toward zero, with bias zero at lambda = 0 growing with lambda, and for every lambda > 0 its variance is smaller than that of least squares; the squared bias rises with lambda and the variance falls, and the test MSE is smallest in between. The lasso estimators are also biased toward zero. LDA versus QDA: when the class covariance matrices really differ, LDA's shared matrix makes its boundary the wrong shape however much data it sees, which is bias; QDA's boundary has the right shape, but each of its many covariance estimates comes from one class's observations and varies from one training set to the next, which is variance.
+The curves use the test data to show the trade-off; they choose nothing. In practice the flexibility is chosen from the training data alone: by 10-fold cross-validation for a tree (cp), boosting (B) and the support vector machines (cost, gamma), and by the OOB error for a forest (m). The table compares the choices made from the training bookings, the one sample of n = 500 fit in the Tree ensembles section, with the tuning value that had the smallest test MSE in the study. The study's best values are on a grid (L a power of 2, B on a grid of 11 values), and a choice from one training sample carries that sample's noise, so the two need not agree. They are in the same region. For the forest, the study's test MSE at the OOB choice m = 10 is 661, against 635 at its best m.
 :::
 
-# K-means clustering
+# Classifier comparison
 
 ::: notes
-Clustering has no response: it looks for groups among the observations using the features alone, so there is no test error and no bias-variance trade-off to estimate. The data are the 272 eruptions of Old Faithful, with the standardized duration and waiting time as features, K = 2 unless stated.
+Every classifier is tuned on the 3,039 training applicants and evaluated once on the 1,000 test applicants, with every tuning parameter chosen without the test data.
 :::
 
-## Within-cluster sum of squares
+## Tuned classifiers
 
 ::: {style="font-size: 0.8em"}
-$$W(C_k) = 2\sum_{i \in C_k}\sum_{j=1}^p\left(x_{ij} - \bar x_{kj}\right)^2 = 2\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2.$$
+- Logistic regression — no tuning parameter
+- Classification tree — `cp`, by 10-fold CV
+- Random forest — $m$, by OOB error
+- Support vector classifier — `cost`, by 10-fold CV
+- Support vector machine — `cost` and $\gamma$, by 10-fold CV
+:::
+
+::: notes
+Logistic regression with main effects is a reference with no tuning parameter. The classification tree is the full tree pruned at the cp with the smallest 10-fold CV error. The random forest has m from 1 to 13 by the OOB error, 500 trees each. The support vector classifier has cost = 0.01, 0.1, 1 and 10, by 10-fold CV with tune(). The support vector machine has cost = 0.1, 1, 10 or 100 with gamma = 0.001, 0.01, 0.1 or 1, all 16 pairs, by 10-fold CV with tune().
+:::
+
+## Tuning a support vector machine
+
+```r
+# 10-fold CV over every pair of cost and gamma.
+radial_time <- system.time({
+  cv_radial <- tune(svm, Status ~ ., data = credit_train,
+                    kernel = "radial",
+                    ranges = list(cost = radial_costs,
+                                  gamma = radial_gammas))
+})
+cv_radial$best.parameters
+```
+
+```
+  cost gamma
+7   10  0.01
+```
+
+::: notes
+radial_costs and radial_gammas are the grids of the previous slide, defined in the chapter's callout. The grid search took 59 seconds, the longest of the fits, and logistic regression 0.01 seconds. The default gamma, 1/23, is not on the tuning grid; its 10-fold CV error, 20.6%, is 0.6 percentage points above the chosen pair's 20.0%, too small for cross-validation to separate the two, and on the test applicants the two have the same error rate.
+:::
+
+## Test error rates
+
+![](../_freeze/review/20-after-exam-2/figure-html/compare-figure-1.png){height=540}
+
+::: notes
+The figure plots each classifier's test error rate, with two standard errors on either side, and its CV or OOB estimate. The support vector machine has the smallest test error rate, 17.3%. The other classifiers except the tree range from 18.0% to 18.8%; the tree has 19.5%, 2.2 percentage points above the best, and classifying every applicant good has 24.3%. Every classifier is scored on the same test applicants, so two of them are compared through the difference of their errors on each applicant: the best and the next, logistic regression, differ by 0.7 percentage points, with a paired standard error of 0.7. Differences of a point or two are comparable to the noise of the 1,000 test applicants.
+:::
+
+## Tuning values, errors and time
+
+::: {.auto-table}
+
+|Method                    |Chosen                       | CV/OOB error (%)| Test error (%)| Time (s)|
+|:-------------------------|:----------------------------|----------------:|--------------:|--------:|
+|Every applicant good      |&ndash;                      |          &ndash;|           24.3|  &ndash;|
+|Logistic regression       |&ndash;                      |          &ndash;|           18.0|      0.0|
+|Classification tree       |19 leaves                    |             21.7|           19.5|      0.1|
+|Random forest             |$m = 8$                      |             20.6|           18.5|     19.4|
+|Support vector classifier |`cost` = 10                  |             19.8|           18.8|     14.5|
+|Support vector machine    |`cost` = 10, $\gamma = 0.01$ |             20.0|           17.3|     59.5|
+
+:::
+
+::: notes
+The table adds the tuning values chosen and the seconds each fit took, tuning included. The CV and OOB estimates, available before the test applicants are used, order the methods differently: the support vector classifier has the smallest, 19.8%, and the random forest and the two support vector fits are within 0.8 percentage points of one another. Every CV or OOB estimate is above its test error rate, by 1.0 to 2.7 percentage points: each CV fit uses nine tenths of the training applicants, and one sample of test applicants, shared by every classifier, can be easier for all of them at once. The support vector classifier's chosen cost, 10, is the upper end of its grid, with a CV error of 24.1% at cost = 0.01 and between 19.8% and 20.0% from cost = 0.1 on, so the choice is a tie-break on a plateau.
+:::
+
+## Method choice
+
+::: {style="font-size: 0.8em"}
+- **Logistic regression or support vector classifier** — a boundary close to linear, or few training data; logistic regression also gives a probability
+- **Random forest** — a strong default, with one tuning parameter and a free OOB error
+- **Support vector machine** — curved boundaries, a moderate number of standardized features and observations; a class, not a probability
+- **Single tree** — a few readable rules matter more than accuracy
+:::
+
+::: notes
+On these applicants the flexible methods gain little over a flat boundary. On the test applicants, logistic regression and the support vector classifier are 0.7 and 1.5 percentage points behind the best, the support vector machine classifies 96.1% of the test applicants as the support vector classifier does, and by the CV estimates the support vector classifier has the smallest error. The classes overlap heavily, so extra flexibility mostly adds variance, as the classification curves showed. The single tree is worst; its variance is what the forest reduces. A random forest does not overfit as trees are added. The support vector machine's fitting time grows quickly with n.
+:::
+
+# Clustering
+
+::: notes
+Question: the K-means lecture asked whether Old Faithful's eruptions come in distinct kinds. Do K-means and hierarchical clustering, applied to the same eruptions, find the same kinds? There is no response, so there is no training and test data and no test error. K is the number of clusters.
+:::
+
+## Old Faithful eruptions
+
+::: {style="font-size: 0.75em"}
+- Response: none
+- Explanatory variables ($p = 2$):
+  - `eruptions`: duration (minutes)
+  - `waiting`: waiting time to the next eruption (minutes)
+:::
+
+::: {style="font-size: 0.75em; margin-top: 1em"}
+- Eruptions: 272
+:::
+
+::: notes
+datasets::faithful: 272 eruptions, each with its duration (eruptions) and the waiting time to the next eruption (waiting), both in minutes. The features are the standardized durations and waiting times, x_ij = (v_ij minus the mean of variable j) divided by the standard deviation of variable j, with v_ij the recorded value.
+:::
+
+## Data visualization
+
+![](../_freeze/review/20-after-exam-2/figure-html/eruptions-figure-1.png){height=540}
+
+::: notes
+Two groups are visible: short eruptions followed by short waits, and long eruptions followed by long waits, with few eruptions between.
+:::
+
+## K-means objective
+
+::: {style="font-size: 0.8em"}
+$$\text{WSS} = \sum_k\sum_{i \in C_k}\|x_i - \bar x_{C_k}\|^2$$
 :::
 
 ::: {.fragment}
-::: {style="font-size: 0.8em"}
-$$\text{WSS} = \frac{1}{2}\sum_{k=1}^K W(C_k) = \sum_{k=1}^K\sum_{i \in C_k}\left\|x_i - \bar x_{C_k}\right\|^2,$$
-:::
-:::
-
-::: {.incremental style="font-size: 0.7em"}
-- $\bar x_{C_k} = \left(\bar x_{k1}, \ldots, \bar x_{kp}\right)^\top$ — centroid of cluster $k$: $\bar x_{kj}$ is the mean of feature $j$ over cluster $k$
-- WSS — `kmeans()`'s `tot.withinss`; minimizing it is the K-means problem
-:::
-
-::: notes
-The K-means problem is to partition the observations into K clusters C_1, ..., C_K to minimize the total within-cluster variation, the sum over the clusters of W(C_k), the sum of the squared Euclidean distances between all ordered pairs of a cluster's observations divided by the cluster size. That equals twice the sum of the squared distances from the cluster's members to its centroid, the first display: the squared lengths of the lines from each eruption to its cluster's centroid. Half the total is the within-cluster sum of squares, the second display, the quantity kmeans() reports as tot.withinss. There are far too many partitions to try them all, so K-means is solved by an algorithm that improves one partition step by step.
-:::
-
-## Steps
-
-::: {.incremental style="font-size: 0.7em"}
-1. **Start.** $K$ distinct observations chosen at random as the starting centroids $m_1, \ldots, m_K$
-2. **Assign.** Each observation to the cluster with the nearest centroid: $i \in C_k$ when $\left\|x_i - m_k\right\|$ is the smallest of $\left\|x_i - m_1\right\|, \ldots, \left\|x_i - m_K\right\|$
-3. **Update.** Each centroid replaced by the mean of its cluster: $m_k = \bar x_{C_k}$
-4. Repeat 2 and 3 until the assignments stop changing
-:::
-
-::: notes
-The K-means algorithm, Lloyd's algorithm, is the four steps. Here m_k is the current centroid of cluster k, a point in the feature space; after an update it equals the cluster mean. Neither step can increase the within-cluster sum of squares: the update step, replacing each m_k by its cluster's mean, minimizes the sum of squared distances for fixed clusters, and the assign step, moving each observation to its nearest centroid, makes every term as small as it can be. There are finitely many partitions and WSS never increases, so the algorithm stops, at a local optimum.
-:::
-
-## Iterations
-
-::: {.panel-tabset .round-tabs}
-
-### Round 1
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-1-figure-1.png)
-
-### Round 2
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-2-figure-1.png)
-
-### Round 3
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-3-figure-1.png)
-
-### Round 4
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/round-4-figure-1.png)
-
-### Within-cluster sum of squares
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/wss-round-figure-1.png)
-
-:::
-
-::: notes
-Each Round tab shows one round: the eruptions colored by the assignment of step 2, the crosses at the centroids that assignment used, and the dashed line where the two centroids are equally far away. In round 1 both centroids lie among the short eruptions, so the dashed line cuts through the short group, and every long eruption joins the cluster of the centroid nearer to it, along with part of the short group. The update moves that centroid toward the long eruptions, and by round 3 the line falls between the groups. The number of eruptions that change cluster from one round to the next is 67, then 5, then 1. The within-cluster sum of squares falls from 408.7 in round 1 to 79.3 in round 4, after which no assignment changes. The final clusters hold 174 and 98 eruptions.
-:::
-
-## Random starts
-
-::: {.panel-tabset .sq-tabs}
-
-### Smallest WSS
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/start-best-figure-1.png)
-
-### Larger WSS
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/start-worse-figure-1.png)
-
-### All starts
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/starts-hist-figure-1.png)
-
-:::
-
-::: notes
-The figure runs the algorithm with K = 3 from 100 random starts. The first two tabs show the final clusters of the start with the smallest WSS and of a start that stopped at a larger WSS; the third shows the final WSS of all 100. The best start, with WSS 56.11, splits the long eruptions into a shorter-waiting and a longer-waiting cluster. The other, with WSS 64.07, splits the short eruptions instead. Each is a local optimum: from either, a round of the algorithm changes nothing. Of the 100 starts, 66 end with the long eruptions split and the other 34 with the short eruptions split. With K = 2 the eruptions have no such trouble: 100 of 100 random starts end at the same WSS, because the two groups are far apart. The remedy is to run the algorithm from many random starts and keep the final partition with the smallest WSS: kmeans() does this with its argument nstart, and set.seed() before kmeans() makes the result reproducible.
-:::
-
-## Larger $K$
-
-::: {.panel-tabset .sq-tabs}
-
-### K = 3
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/k3-figure-1.png)
-
-### K = 4
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/k4-figure-1.png)
-
-### K = 5
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/k5-figure-1.png)
-
-### Within-cluster sum of squares
-
-![](../_freeze/12-unsupervised/10-k-means-clustering/figure-html/elbow-figure-1.png)
-
-:::
-
-::: notes
-The figure shows the best of 20 starts for K = 3, 4, and 5, and the within-cluster sum of squares against K. K-means returns K clusters for whatever K it is given. With K = 3 it splits the long group, with K = 4 both groups, and with K = 5 the pieces get smaller still; each split is a cut through a continuous cloud, not a gap in the data. The within-cluster sum of squares never rises when a cluster is added: from 542.0 with K = 1 to 79.3 with K = 2, a drop of 85%, and then by 13% to 29% for each further cluster; with K = n every observation is its own centroid and WSS is 0. Minimizing WSS over K would always choose the largest K, so the objective cannot choose K. An elbow, the K after which the curve flattens, is a judgment read from the plot; here it is at K = 2.
-:::
-
-# Hierarchical clustering
-
-::: notes
-K-means asks for the number of clusters K before it starts. Hierarchical clustering returns a tree, the dendrogram, from which a clustering into any number of clusters, from 1 to n, can be read without refitting. There is still no response, so no test error. The data are the 50 US states with four explanatory variables, standardized; the first slide works through eight of them.
-:::
-
-## Eight states: dendrogram
-
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/eight-dendrogram-figure-1.png){height=560 fig-align="center"}
-
-::: notes
-Agglomerative (bottom-up) hierarchical clustering builds the tree from the leaves: start with n clusters, one observation each; at each step find the two clusters with the smallest dissimilarity and fuse them, recording that dissimilarity as the height of the fusion; after n - 1 fusions all observations are in one cluster. The dissimilarity between two clusters is the linkage; this tree uses complete linkage, the largest dissimilarity between a member of one cluster and a member of the other. The dendrogram draws the fusions: each is a horizontal bar at its height, joining the two clusters it fuses; each state is a leaf at height 0. Three groups stand out: Iowa, Vermont and North Dakota; Florida, California and Nevada; Mississippi and North Carolina. At the fourth fusion Iowa joins Vermont and North Dakota at 1.73, its dissimilarity to Vermont, not 1.05, its dissimilarity to North Dakota: complete linkage takes the larger. Similarity is read on the vertical axis, the height of the lowest bar that joins two observations, not from horizontal closeness.
-:::
-
-## Cutting
-
-::: {.panel-tabset .wide-tabs}
-
-### K = 2
-
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/cut-2-figure-1.png)
-
-### K = 3
-
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/cut-3-figure-1.png)
-
-### K = 4
-
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/cut-4-figure-1.png)
-
-:::
-
-::: notes
-A horizontal line across the dendrogram of the 50 states at height h cuts it into the branches that hang below it: each branch is a cluster. Between the fusion that leaves K clusters and the one that leaves K - 1, every cut gives the same K clusters. Moving the cut down from K = 2 to K = 4 splits one cluster at a time: each cluster at a lower cut lies inside one cluster at a higher cut. The clusterings are nested, because they come from one tree. The 50 states fall into clusters of 31 and 19 at K = 2 and 10, 21, 11, and 8 at K = 4, from left to right. The tree gives every K at once, but does not say which K to use.
-:::
-
-## Four linkages
-
 ::: {style="font-size: 0.7em"}
-- **Complete**: the largest dissimilarity, $d(C, C') = \max_{i \in C,\, i' \in C'} d(x_i, x_{i'})$
-- **Single**: the smallest, $d(C, C') = \min_{i \in C,\, i' \in C'} d(x_i, x_{i'})$
-- **Average**: the mean of all of them, $d(C, C') = \frac{1}{|C||C'|}\sum_{i \in C}\sum_{i' \in C'} d(x_i, x_{i'})$
-- **Centroid**: the dissimilarity between the clusters' mean feature vectors, $d(C, C') = d\left(\bar x_C, \bar x_{C'}\right)$
+- $K$ — number of clusters, fixed in advance
+- $C_k$ — set of observations in cluster $k$
+- $\bar x_{C_k}$ — mean of cluster $k$
 :::
-
-::: {.incremental style="font-size: 0.7em"}
-- $|C|$ — number of observations in cluster $C$
-- $\bar x_C = \frac{1}{|C|}\sum_{i \in C}x_i$ — **centroid** of cluster $C$, the vector of its feature means, as in K-means clustering
 :::
 
 ::: notes
-Four linkages summarize the block of dissimilarities between the members of two clusters, or the clusters' features, by one number. For the clusters Mississippi and North Carolina, and Florida, California and Nevada, of the eight states, the complete linkage is 4.42, the dissimilarity between Mississippi and California, the farthest pair; the single linkage is 3.00, between North Carolina and Florida, the closest pair; average and centroid fall between, 3.85 and 3.71. The next slide shows the four trees these give on all 50 states.
+K-means partitions the observations into K clusters to minimize the within-cluster sum of squares, half the total within-cluster variation. C_k is the set of observations in cluster k, not the budget C of the support vector classifier. From K random observations as centroids, alternate assigning each observation to its nearest centroid and moving each centroid to its cluster's mean; neither step raises WSS, so it stops at a local optimum. The remedy is many random starts (nstart), keeping the clustering with the smallest WSS. WSS falls with every added cluster, so it cannot choose K. Features are standardized unless their spreads are comparable.
 :::
 
-## Tree comparison
+## Fitting K-means
 
-::: {.panel-tabset .wide-tabs}
+```r
+# Standardized features; K-means with K = 2 and 20 random starts.
+features <- scale(faithful)
+n_starts <- 20
+km_2 <- kmeans(features, centers = 2, nstart = n_starts)
+km_2$size
+```
 
-### Complete
+```
+[1]  98 174
+```
 
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/complete-figure-1.png)
+::: notes
+The output is the size of each of the two clusters.
+:::
 
-### Single
+## Fitting hierarchical clustering
 
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/single-figure-1.png)
+```r
+# Complete linkage on Euclidean distances; cut into K = 2 clusters.
+hc_complete <- hclust(dist(features), method = "complete")
+table(cutree(hc_complete, k = 2))
+```
 
-### Average
+```
 
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/average-figure-1.png)
+  1   2 
+175  97 
+```
 
-### Centroid
+::: notes
+Hierarchical clustering starts with every observation in its own cluster and fuses, n - 1 times, the two clusters with the smallest linkage; the dendrogram records each fusion at its height. The linkage is the dissimilarity between clusters: complete (largest pairwise distance), average, single (smallest, which chains) or centroid (which can invert). No K is needed in advance: a horizontal cut gives a clustering for any K, and the clusterings for different K are nested. The result depends on the dissimilarity, the scaling and the linkage.
+:::
 
-![](../_freeze/12-unsupervised/20-hierarchical-clustering/figure-html/centroid-figure-1.png)
+## Dendrogram
+
+![](../_freeze/review/20-after-exam-2/figure-html/dendrogram-figure-1.png){height=540}
+
+::: notes
+The dendrogram of the complete-linkage tree, cut into 2 clusters. The last fusion, at height 4.76, joins two clusters, each formed by fusions at heights of at most 2.78; the long vertical branches between those heights are why a cut there, into 2 clusters, is the natural one. Below it the fusions come at heights close together.
+:::
+
+## Partitions
+
+::: {.panel-tabset .h540}
+
+### K-means
+
+![](../_freeze/review/20-after-exam-2/figure-html/partition-kmeans-figure-1.png)
+
+### Complete linkage
+
+![](../_freeze/review/20-after-exam-2/figure-html/partition-complete-figure-1.png)
+
+### Average linkage
+
+![](../_freeze/review/20-after-exam-2/figure-html/partition-average-figure-1.png)
+
+### Single linkage
+
+![](../_freeze/review/20-after-exam-2/figure-html/partition-single-figure-1.png)
 
 :::
 
 ::: notes
-The four linkages applied to the 50 standardized states, each cut into four clusters. Each tab has a height axis of its own, scaled to its tree; read the heights from the axis. The same dissimilarities give four different trees. Complete linkage fuses the last two clusters at 6.08, average linkage at 3.32, and single linkage at 2.06. Single linkage puts 46 of the 50 states in one cluster: two clusters fuse when any one pair across them is close, so a cluster grows by adding the state nearest any of its members, one at a time, the long staircase in the Single tab, called chaining. Complete linkage, which needs every pair across two clusters to be close, gives more balanced clusters (21, 11, 10, 8). Centroid linkage can invert: the centroid of a fused cluster can be closer to a third cluster's centroid than its two parts' centroids were to each other, so the next fusion is lower than the one before it and the dendrogram's bars cross; the circled fusions in the Centroid tab are 5 inversions. Complete, single and average linkage never invert.
+Each tab shows the clusters of one method at K = 2 and K = 3, each on the standardized features and each cut to the same K; K-means uses 20 random starts. Clusters are numbered in order of increasing mean duration. At K = 2 every method finds the short and the long eruptions. At K = 3 they differ, because the data hold no third group to find. K-means splits the long eruptions into two clusters, of 79 and 96 eruptions. Complete and average linkage, whose 3 clusters must nest inside their 2, split one of their 2 clusters, with sizes 97, 57, and 118 and 97, 17, and 158. Single linkage separates 1 eruption from the rest of its cluster: it fuses the closest pair at each step, so an eruption a little apart from its neighbors is the last to join.
+:::
+
+## Cluster count
+
+::: {.panel-tabset .h540}
+
+### K-means
+
+![](../_freeze/review/20-after-exam-2/figure-html/wss-figure-1.png)
+
+### Complete linkage
+
+![](../_freeze/review/20-after-exam-2/figure-html/height-figure-1.png)
+
+:::
+
+::: notes
+The tabs show the evidence each method gives about K: the WSS of K-means for K = 1, ..., 8, and the height of the fusion that leaves K clusters in the complete-linkage tree. The WSS falls by 463 from K = 1 to K = 2 and by 23 from 2 to 3, then by less at each step: an elbow at K = 2. The fusion heights fall from 4.76 to 2.78 between K = 1 and K = 2, the largest gap. Both point to 2 clusters, and both are judgments: neither criterion has a minimum to choose.
+:::
+
+## Agreement
+
+::: {.auto-table}
+
+|Method                    | Alike, K = 2| Alike, K = 3| WSS, K = 2| WSS, K = 3|
+|:-------------------------|------------:|------------:|----------:|----------:|
+|K-means                   |          272|          272|       79.3|       56.1|
+|Complete linkage          |          271|          250|       79.3|       58.3|
+|Average linkage           |          271|          210|       79.3|       62.4|
+|Single linkage            |          271|          192|       79.3|       77.8|
+|Complete linkage, minutes |          257|          197|      130.5|      105.8|
+
+:::
+
+::: notes
+The table compares each clustering with K-means at the same K: the number of eruptions placed alike, after matching the cluster numbers in the way that places the most eruptions alike, and the WSS of each clustering on the standardized features. The last row is complete linkage on the recorded minutes, not standardized. At K = 2 the hierarchical clusterings on standardized features place all but at most 1 of the 272 eruptions as K-means does. At K = 3 the agreement falls, and K-means has the smallest WSS, as expected: it seeks the minimum WSS for the given K, here from 20 random starts, while a cut tree is built one greedy fusion at a time and must nest. Without standardization, complete linkage places 15 eruptions differently from K-means even at K = 2: in minutes, the waiting time's larger spread dominates the distances.
 :::
 
 ## Conclusion
 
-- Averaging removes variance, not $\rho\sigma^2$; forests decorrelate trees
-- Boosting reduces bias; bagging reduces variance
-- Budget and $\gamma$ trade bias against variance
-- More flexibility lowers bias and raises variance; the best fit is in between
-- K-means stops at a local optimum: use many random starts
-- A dendrogram holds a clustering for every $K$; linkage decides the tree
+- A forest reduces variance and boosting bias; only boosting overfits
+- A large `cost` is a small budget; $\gamma$ sets how local the kernel is
+- More flexibility: higher variance, mostly lower bias; test error often U&#8209;shaped
+- The variance is estimable; the squared bias only with the irreducible error
+- Choose flexibility by cross-validation or OOB error, never the test data
+- Clustering has no response, depends on scaling, and does not choose $K$
 
 ::: notes
-Averaging B predictions with variance sigma squared and pairwise correlation rho removes the (1 - rho) sigma squared / B part of the variance and leaves rho sigma squared; a random forest lets each split choose among only m randomly chosen explanatory variables, which decorrelates the trees at some cost in the accuracy of each. Bagging and random forests average large trees, each with low bias and high variance, which reduces variance; boosting adds small trees, each with high bias, fit to residuals, which reduces bias, and it overfits when B is too large. For the support vector classifier a small budget gives a narrow margin, low bias and high variance, and a large budget the reverse, with cost working in the opposite direction to the budget; for the radial kernel a small gamma gives a smooth boundary with more bias and a large gamma islands with high variance. Across every method with a response, more flexibility lowers the bias and raises the variance; the test error is U-shaped, and the tuning parameter is chosen by cross-validation or out-of-bag error, not the test data. K-means minimizes the within-cluster sum of squares by alternating assign and update steps, stops at a local optimum that depends on the random start, and cannot choose K by its own objective. Hierarchical clustering returns a dendrogram holding a nested clustering for every K, and the choice of linkage decides the tree: single chains, centroid inverts. Clustering has no response, so none of the bias-variance discussion applies to it.
+The tree ensembles combine many trees in two opposite ways, and the number of trees is the exception among the flexibility knobs: it lowers the variance and leaves the bias alone. A repeated-sample study estimates the variance directly and the squared bias only together with the irreducible error, since the true mean response is unknown. For a class the error rate has no additive decomposition of that form, but the same U-shaped test error appears, and on a problem whose classes overlap heavily the flexible methods may do no better than a flat boundary. K-means finds one partition for a K chosen in advance and needs many random starts; hierarchical clustering builds one nested tree from which every K is read, and its clusters depend on the linkage. For the final, the review's comparisons are the questions to be able to answer about any of these methods: what it fits, which tuning parameters set its flexibility and which way each moves the bias and the variance, how those parameters are chosen without the test data, and, for clustering, what the result depends on.
 :::

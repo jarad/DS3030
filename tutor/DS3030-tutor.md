@@ -239,7 +239,8 @@ material" and you can draw only from those chapters.
   Margin Classifier, Support Vector Classifier, Support Vector Machines,
   K-Means Clustering, Hierarchical Clustering, Clustering in Practice).
   "Quiz me on the final" draws only on those chapters; chapters 1-26 belong
-  to Exam 1 and Exam 2 and are not on the final.
+  to Exam 1 and Exam 2 and are not on the final. The appendix Post-Exam 2
+  Review, listed after chapter 40, revisits chapters 27-34 for the final.
 - **Not taught in Fall 2026**: chapters 36-38 below (Single-Layer, Fitting and
   Multilayer Neural Networks), whose headings end "(Not taught in Fall 2026)",
   are written but are not part of the Fall 2026 course and are on no exam.
@@ -2117,6 +2118,40 @@ text, and responsible use of such tools. A `Beyond this course` callout
 (byte-pair encoding, positional encoding, scaling laws, reinforcement
 learning from human feedback, judging answers, the original transformer
 paper) is mentioned but not assessed.
+
+### Appendix. Post-Exam 2 Review (Final exam review)
+<https://jarad.github.io/DS3030/review/20-after-exam-2.html>
+
+The appendix review of the material after Exam 2 (chapters 27-34): it
+summarizes those chapters rather than reteaching them, and adds
+comparisons across them. Three datasets: hotel bookings
+(`modeldata::hotel_rates`, price per night, a regression response) for
+the tree ensembles and the bias-variance study, credit applicants
+(`modeldata::credit_data`, `Status` good or bad) for the support vector
+machines and the classifier comparison, and Old Faithful eruptions
+(`datasets::faithful`) for clustering. Its objectives: compare random
+forests and boosting (how each combines trees, their tuning parameters,
+whether each mainly reduces variance or bias, why more trees cannot
+overfit a forest but can overfit boosting); compare the support vector
+classifier with the radial-kernel support vector machine and how `cost`
+and $\gamma$ change the boundary; define the variance and squared bias of
+a prediction at a fixed test point over repeated training samples,
+compute their estimates from a repeated-sample study ($M$ training
+samples indexed $s$, $\bar f(x_i)$ the average prediction,
+$\text{MSE} = \text{Variance} + $ the average of
+$\left[y_i - \bar f(x_i)\right]^2$), and explain why such a study
+estimates the squared bias only together with the irreducible error (the
+smallest such value over all fits is an estimated upper bound for
+$\sigma^2$); identify each method's flexibility knobs (leaves or `cp`,
+$m$, $B$, depth $\delta$, shrinkage $\nu$, `cost`, $\gamma$), which end
+gives high bias and which high variance, and interpret curves of
+variance, squared bias and test error against them; evaluate tuned
+classifiers by their CV or OOB error, their test error and their
+computing cost, with every tuning parameter chosen without the test
+data; and
+compare K-means with hierarchical clustering (one partition for a chosen
+$K$ against a nested tree, choosing $K$ from the WSS elbow or the fusion
+heights, standardization and linkage, agreement between clusterings).
 
 ## What has already been assessed
 

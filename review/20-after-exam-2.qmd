@@ -1,16 +1,2889 @@
-# Review after Exam 2
+# Post-Exam 2 review
 
 [Slides for this review](20-after-exam-2_slides.html)
 
-This review covers the material taught after Exam 2, which the final examines:
+```{r packages}
+#| include: false
+library("tidyverse")
+library("rpart")
+library("randomForest")
+library("xgboost")
+library("e1071")
+theme_set(theme_bw())
 
-- Random forests
-- Boosting
-- Support vector machines
-- Bias and variance, in terms of model flexibility
-- K-means clustering
-- Hierarchical clustering
+# Seed: the date this file was created, set once; every random draw of the
+# review follows from it.
+set.seed(20261209)
 
-The slides reuse the figures, tables, and equations of the chapters
-`08-trees/`, `09-svm/`, and `12-unsupervised/`; the notes for each topic are in
-those chapters.
+# Printed output wraps at 80 characters.
+options(width = 80)
+
+# Fixed decimals with thousands separators, for use inside $...$, whose
+# hyphen MathJax sets as a minus. Adding 0 after rounding turns a negative
+# zero into 0.
+fmt_math <- function(x, digits = 2) {
+  rounded <- round(x, digits) + 0
+  formatC(rounded, format = "f", digits = digits, big.mark = ",")
+}
+
+# The same for prose, where a negative value prints with a minus sign (the
+# HTML entity) rather than a hyphen.
+fmt <- function(x, digits = 2) {
+  sub("^-", "&minus;", fmt_math(x, digits))
+}
+
+# A percentage, for prose.
+pct <- function(x, digits = 1) {
+  paste0(fmt(100 * x, digits), "%")
+}
+
+# A count with thousands separators, for prose.
+big <- function(x) {
+  format(x, big.mark = ",", trim = TRUE, scientific = FALSE)
+}
+
+# The same inside $...$, where the comma is braced so that MathJax does
+# not set it as punctuation followed by a space.
+big_math <- function(x) {
+  gsub(",", "{,}", big(x), fixed = TRUE)
+}
+
+# "a", "a and b", "a, b, and c".
+and_list <- function(x) {
+  n_x <- length(x)
+  if (n_x == 1) {
+    return(x)
+  }
+  if (n_x == 2) {
+    return(paste(x, collapse = " and "))
+  }
+  paste0(paste(x[-n_x], collapse = ", "), ", and ", x[n_x])
+}
+
+# Color-blind-friendly palette.
+okabe_ito <- c("#E69F00",
+               "#56B4E9",
+               "#009E73",
+               "#D55E00",
+               "#0072B2",
+               "#CC79A7")
+```
+
+::: {.callout-tip}
+### Learning objectives
+After this lecture you should be able to
+
+- **compare** random forests and boosting: how each combines trees, which
+tuning parameters each has, and whether each mainly reduces variance or
+bias, and **explain** why adding trees cannot overfit a random forest but
+can overfit boosting,
+- **compare** the support vector classifier with the support vector
+machine with the radial kernel, and **explain** how `cost` and $\gamma$
+change the fitted boundary,
+- **define** the variance and the squared bias of a prediction at a fixed
+test point over repeated training samples, **compute** their estimates
+from a repeated-sample study, and **explain** why such a study estimates
+the squared bias only together with the irreducible error,
+- **identify**, for decision trees, random forests, boosting, the support
+vector classifier and the support vector machine, the tuning parameters
+that set flexibility, which end gives high bias and which high variance,
+and **interpret** curves of variance, squared bias and test error against
+them,
+- **evaluate** tuned classifiers by their cross-validation or out-of-bag
+error, their test error and their computing cost, with every tuning
+parameter chosen without the test data, and
+- **compare** K-means and hierarchical clustering on the same data: one
+partition for a chosen $K$ against a nested tree for every $K$, how $K$ is
+chosen, the effect of standardization and linkage, and how far the two
+clusterings agree.
+:::
+
+This review covers the methods of the lectures since Exam 2, which the
+final examines: [random forests](../08-trees/20-bagging-and-random-forests.qmd),
+[boosting](../08-trees/30-boosting.qmd), support vector machines
+([maximal margin
+classifier](../09-svm/10-maximal-margin-classifier.qmd), [support vector
+classifier](../09-svm/20-support-vector-classifier.qmd), [support vector
+machines](../09-svm/30-support-vector-machines.qmd)), [K-means
+clustering](../12-unsupervised/10-k-means-clustering.qmd) and [hierarchical
+clustering](../12-unsupervised/20-hierarchical-clustering.qmd). [Decision
+trees](../08-trees/10-decision-trees.qmd), the building block of the
+forests and of boosting, are recalled where needed. Each method is
+summarized here, not retaught; the derivations are in its lecture.
+
+The new material is a measurement of the bias-variance trade-off of each
+supervised method on real data, a comparison of those methods on one
+classification problem, and a comparison of the two clustering methods on
+one dataset. Three datasets carry the review:
+
+- **Hotel bookings**, for the tree ensembles and the bias-variance study:
+the decomposition of the test MSE needs a quantitative response, and the
+study needs many observations from which to draw repeated training
+samples.
+- **Credit applicants**, for the support vector machines and the
+comparison: the support vector machines of this course classify, so a
+comparison that includes them needs a response with two classes.
+- **Old Faithful eruptions**, the data of the K-means lecture, clustered
+here by both methods.
+
+The code chunks shown in the open call two short helpers, `mse()` and
+`error_rate()`, and one `rpart()` setting, `full_control`, defined in the
+callout.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r helpers}
+#| output: false
+# Mean squared error of predictions y_hat of responses y.
+mse <- function(y, y_hat) {
+  mean((y - y_hat)^2)
+}
+
+# Error rate of predicted classes y_hat for classes y.
+error_rate <- function(y, y_hat) {
+  mean(as.character(y) != as.character(y_hat))
+}
+
+# The full tree: grown until no split is possible.
+full_control <- rpart.control(cp = 0, minsplit = 2, minbucket = 1)
+```
+:::
+
+## Tree ensembles
+
+### Hotel bookings
+
+**Question.** How well can the details of a booking predict the price a
+resort hotel charges for the room, and how do a single tree, a random
+forest and boosting differ in what they fit?
+
+::: {.callout-note collapse="true"}
+### Code
+```{r bookings}
+#| output: false
+# Bookings: the price per night and eleven explanatory variables. The two
+# bookings of room type b are dropped, too few for any fit to use.
+n_room_b <- sum(modeldata::hotel_rates$reserved_room_type == "b")
+bookings <- modeldata::hotel_rates |>
+  filter(reserved_room_type != "b") |>
+  transmute(price = avg_price_per_room,
+            arrival_day = yday(arrival_date),
+            lead_time,
+            nights = stays_in_weekend_nights + stays_in_week_nights,
+            adults,
+            children = children + babies,
+            meal,
+            market_segment,
+            room = droplevels(reserved_room_type),
+            customer_type,
+            requests = total_of_special_requests,
+            parking = required_car_parking_spaces)
+
+# Number of explanatory variables, and the range of arrival dates.
+p <- ncol(bookings) - 1
+arrival_range <- format(range(modeldata::hotel_rates$arrival_date),
+                        "%B %Y")
+```
+:::
+
+**Data.** `modeldata::hotel_rates` records
+`r big(nrow(modeldata::hotel_rates))` bookings of one hotel in Portugal,
+which the documentation calls the "Resort Hotel", with arrival dates from
+`r arrival_range[1]` to `r arrival_range[2]`; only July and August are
+observed in two years, so any summary by time of year pools the two years.
+The observations are **bookings**. The response is `avg_price_per_room`,
+the average price of the room per night, written `price` below; the
+documentation does not give the currency, so the axes show the price
+without a unit. The `r n_room_b` bookings of room type b are
+dropped, leaving `r big(nrow(bookings))`. The $p = `r p`$ explanatory
+variables are
+
+- `arrival_day`, the day of the year of arrival (1 to 366),
+- `lead_time`, the days from booking to arrival,
+- `nights`, the length of the stay,
+- `adults` and `children` (children and babies), the size of the party,
+- `meal`, `market_segment`, `room` (the reserved room type, a letter) and
+`customer_type`, four categorical variables, and
+- `requests` and `parking`, the numbers of special requests and of parking
+spaces asked for.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r booking-plots}
+#| output: false
+# Day-of-year axis: major lines at the first of January, April, July and
+# October, minor lines at the first of the other months.
+month_starts <- yday(as.Date(paste0("2017-", 1:12, "-01")))
+quarter_starts <- month_starts[c(1, 4, 7, 10)]
+day_axis <- scale_x_continuous(breaks = quarter_starts,
+                               minor_breaks = setdiff(month_starts,
+                                                      quarter_starts),
+                               labels = month.abb[c(1, 4, 7, 10)],
+                               limits = c(1, 366),
+                               expand = expansion(add = 3))
+
+# Price axis: major lines every 100, minor lines midway.
+price_axis <- scale_y_continuous(breaks = seq(0, 400, by = 100),
+                                 minor_breaks = seq(50, 450, by = 100),
+                                 limits = c(0, 450),
+                                 expand = expansion(0))
+
+# The bookings plotted are the remaining bookings, defined in the split
+# chunk below; the plots are drawn after it.
+season_plot_of <- function(data) {
+  ggplot(data, aes(x = arrival_day, y = price)) +
+    geom_point(alpha = 0.08, size = 0.6) +
+    day_axis +
+    price_axis +
+    labs(x = "Day of arrival", y = "Price per night",
+         title = paste(big(nrow(data)), "bookings"))
+}
+
+room_plot_of <- function(data) {
+  # Number of bookings of each room type, printed above its violin.
+  room_counts <- count(data, room)
+  ggplot(data, aes(x = room, y = price)) +
+    geom_violin(fill = "grey90",
+                scale = "width",
+                quantiles = c(0.25, 0.5, 0.75),
+                quantile.linetype = "solid") +
+    geom_text(data = room_counts,
+              aes(y = 440, label = paste0("n = ", big(n))),
+              size = 3) +
+    price_axis +
+    labs(x = "Reserved room type", y = "Price per night",
+         title = paste(big(nrow(data)), "bookings"),
+         caption = "Lines: quartiles and median.")
+}
+```
+:::
+
+### Training bookings
+
+```{r booking-split}
+# 1,000 test bookings; the remaining bookings supply every training sample.
+n_test <- 1000
+test_rows <- sample(nrow(bookings), n_test)
+test <- bookings[test_rows, ]
+remaining <- bookings[-test_rows, ]
+
+# The training bookings: a random sample of n = 500 remaining bookings.
+n <- 500
+train <- remaining[sample(nrow(remaining), n), ]
+```
+
+A random sample of `r big(nrow(test))` bookings, the **test bookings**, is
+used only to evaluate fits. The other `r big(nrow(remaining))` are the
+**remaining bookings**; every training sample in this review is drawn from
+them. The **training bookings** are a random sample of $n = `r n`$
+remaining bookings, the size of every training sample in the
+bias-variance study below, chosen small enough that the methods' variance
+shows.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r booking-plot-objects}
+#| output: false
+# The two plots of the remaining bookings.
+season_plot <- season_plot_of(remaining)
+room_plot <- room_plot_of(remaining)
+
+# Mean price by month of arrival, and median price by room type, for the
+# prose.
+month_means <- remaining |>
+  mutate(month = month(as.Date(arrival_day - 1, origin = "2017-01-01"))) |>
+  summarize(price = mean(price), .by = month) |>
+  arrange(month)
+peak_month <- month_means$month[which.max(month_means$price)]
+low_month <- month_means$month[which.min(month_means$price)]
+room_medians <- remaining |>
+  summarize(price = median(price), n = n(), .by = room) |>
+  arrange(desc(n))
+
+# The prose says rooms g and h have higher medians than the most common
+# type, a, and that prices rise steeply from June to August.
+median_of <- function(type) {
+  room_medians$price[room_medians$room == type]
+}
+stopifnot(room_medians$room[1] == "a",
+          median_of("g") > median_of("a"),
+          median_of("h") > median_of("a"),
+          month_means$price[8] > 1.5 * month_means$price[6])
+```
+:::
+
+The tabs plot the price against the day of arrival and by reserved room
+type, for the remaining bookings.
+
+::: {.panel-tabset}
+#### Season
+```{r season-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+season_plot
+```
+
+#### Room type
+```{r room-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+room_plot
+```
+:::
+
+The price follows the season (pooling the two years for July and
+August): the mean price is highest for arrivals in
+`r month.name[peak_month]`,
+`r fmt(max(month_means$price), 0)`, and lowest in
+`r month.name[low_month]`, `r fmt(min(month_means$price), 0)`, with
+a steep rise from June into August. At any one time of year the prices
+still spread widely. Room type `r as.character(room_medians$room[1])`, the
+most common (`r big(room_medians$n[1])` bookings), has median price
+`r fmt(room_medians$price[1], 0)`; types g and h have medians of
+`r fmt(room_medians$price[room_medians$room == "g"], 0)` and
+`r fmt(room_medians$price[room_medians$room == "h"], 0)`. A curve in one
+variable and a shift by another is the kind of structure trees find
+without features built by hand.
+
+### Decision trees
+
+A [decision tree](../08-trees/10-decision-trees.qmd) divides the values of
+the explanatory variables into rectangular regions and predicts the mean
+training response in each.
+
+- **Fit.** Recursive binary splitting: each split chooses the variable and
+cut point that most reduce the RSS of the two new regions.
+- **Tuning.** A full tree is pruned by cost complexity, minimizing the RSS
+plus $\alpha$ times the number of leaves; `rpart()`'s `cp` is $\alpha$
+divided by the root node's RSS, chosen by 10-fold cross-validation.
+- **Remember.** Its predictions are step functions, and it has high
+variance: another training sample can change the first splits and every
+region below them.
+
+```{r tree-fit}
+# Full tree, pruned at the cp with the smallest 10-fold CV error.
+full_tree <- rpart(price ~ ., data = train, control = full_control)
+cp_table <- full_tree$cptable
+cp_best <- cp_table[which.min(cp_table[, "xerror"]), "CP"]
+tree <- prune(full_tree, cp = cp_best)
+
+# Its number of leaves and its test MSE.
+c(leaves = sum(tree$frame$var == "<leaf>"),
+  test_mse = mse(test$price, predict(tree, test)))
+```
+
+### Random forests
+
+A [random forest](../08-trees/20-bagging-and-random-forests.qmd) averages
+many nearly full trees, each grown on its own bootstrap sample of the
+training data.
+
+- **Averaging.** $B$ predictions with variance $\sigma^2$ and pairwise
+correlation $\rho$ average to variance
+$\rho\sigma^2 + \left(1 - \rho\right)\sigma^2/B$: more trees remove the
+second term, never the first. Here $\sigma^2$ and $\rho$ are the variance
+of one tree's prediction and the correlation of two trees' predictions,
+not the error variance.
+- **Random variable inclusion.** Each split may use only $m$ of the $p$
+explanatory variables, drawn at random, which makes the trees less
+correlated and so lowers $\rho\sigma^2$; $m = p$ is bagging.
+- **Out-of-bag error.** Each training observation is left out of about
+$1/e$ of the bootstrap samples; the trees that never saw it predict it,
+and these out-of-bag (OOB) predictions estimate the test error without
+refitting.
+- **Tuning.** $m$, chosen by the OOB error. $B$ only needs to be large
+enough: adding trees does not overfit.
+
+```{r forest-fit}
+# Random forest: 500 trees (the default), m = floor(p / 3) per split.
+forest <- randomForest(price ~ ., data = train)
+forest
+```
+
+The printout's mean of squared residuals is the OOB MSE,
+`r fmt(tail(forest$mse, 1), 0)`, with $m = `r forest$mtry`$; the test
+MSE is `r fmt(mse(test$price, predict(forest, test)), 0)`.
+
+### Boosting
+
+[Boosting](../08-trees/30-boosting.qmd) adds small trees one after
+another.
+
+- **Algorithm.** Start from a constant fit; fit a tree of depth $\delta$ to
+the current residuals; add $\nu$ times its predictions to the fit; update
+the residuals; repeat $B$ times.
+- **Tuning.** The shrinkage $\nu$ (`learning_rate`) and the depth $\delta$
+(`max_depth`) are fixed in advance; the number of trees $B$ (`nrounds`) is
+chosen by cross-validation, because boosting overfits when $B$ is too
+large.
+- **Remember.** Each tree is fit to what the trees before it got wrong, so
+boosting reduces bias; a forest's trees are grown independently and
+averaged, which reduces variance.
+
+`xgboost` takes a numeric matrix of features, built in the callout as
+`d_train` from the training bookings.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r boost-data}
+#| output: false
+# Training bookings as xgboost's matrix of features, with the prices.
+x_train <- model.matrix(price ~ . - 1, data = train)
+d_train <- xgb.DMatrix(x_train, label = train$price, nthread = 1)
+
+# Largest number of trees tried by cross-validation.
+B_max <- 2000
+```
+:::
+
+```{r boost-fit}
+# 10-fold CV for B up to B_max with nu = 0.1 and depth 3.
+params <- xgb.params(learning_rate = 0.1, max_depth = 3, nthread = 1)
+cv <- xgb.cv(params, d_train, nrounds = B_max, nfold = 10, verbose = FALSE)
+cv_mse <- cv$evaluation_log$test_rmse_mean^2 +
+  0.9 * cv$evaluation_log$test_rmse_std^2
+
+# The B with the smallest CV MSE, refit to the training bookings.
+B_cv <- which.min(cv_mse)
+boost <- xgb.train(params, d_train, nrounds = B_cv)
+B_cv
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r boost-test}
+#| output: false
+# The test bookings in xgboost's format, and the boosted model's test MSE.
+x_test <- model.matrix(price ~ . - 1, data = test)
+d_test <- xgb.DMatrix(x_test, nthread = 1)
+boost_test <- mse(test$price, predict(boost, d_test))
+
+# Test MSEs of the pruned tree and the forest, and of the mean price.
+tree_leaves <- sum(tree$frame$var == "<leaf>")
+tree_test <- mse(test$price, predict(tree, test))
+forest_test <- mse(test$price, predict(forest, test))
+mean_test <- mse(test$price, mean(train$price))
+```
+:::
+
+$\text{CV}_{(10)}(B)$, computed from `xgb.cv()`'s mean and standard
+deviation of the fold RMSEs as in the Boosting lecture, is smallest at
+$B = `r big_math(B_cv)`$ of the $`r big_math(B_max)`$ tried. The refit
+model has test MSE
+`r fmt(boost_test, 0)`, against `r fmt(forest_test, 0)` for the forest,
+`r fmt(tree_test, 0)` for the pruned tree with `r tree_leaves` leaves, and
+`r fmt(mean_test, 0)` for predicting every test booking by the mean
+training price.
+
+### Fitted curves
+
+To see what each fit does with the season, the tabs plot its prediction
+against the day of arrival for one **typical booking**: every other
+explanatory variable set to its most common value (categorical) or its
+median (numeric) among the training bookings. The points are the training
+bookings with the typical room type and party size.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r curve-plots}
+#| output: false
+# Most common value of a factor, median of a number.
+typical_value <- function(x) {
+  if (is.factor(x)) {
+    factor(names(which.max(table(x))), levels = levels(x))
+  } else {
+    median(x)
+  }
+}
+
+# The typical booking on every day of the year.
+typical <- map(select(train, -price, -arrival_day), typical_value)
+day_grid <- as_tibble(typical) |>
+  slice(rep(1, 366)) |>
+  mutate(arrival_day = 1:366, price = 0) |>
+  select(all_of(names(train)))
+
+# Predictions of the three fits along the year; xgboost matches features
+# by position, so the grid's columns must be the training columns.
+x_grid <- model.matrix(price ~ . - 1, data = day_grid)
+stopifnot(identical(colnames(x_grid), colnames(x_train)))
+grid_pred <- list(Tree = predict(tree, day_grid),
+                  `Random forest` = predict(forest, day_grid),
+                  Boosting = predict(boost, xgb.DMatrix(x_grid,
+                                                        nthread = 1)))
+
+# Training bookings with the typical room type and party size.
+alike <- filter(train,
+                room == typical$room,
+                adults == typical$adults,
+                children == typical$children)
+
+# Description of the typical booking, for the caption.
+typical_text <- paste0("Typical booking: room ", typical$room, ", ",
+                       typical$adults, " adults, ",
+                       typical$children, " children, ",
+                       typical$nights, " nights, ",
+                       typical$lead_time, " days' lead time.")
+
+# One plot per fit: the alike training bookings and the fit's curve.
+curve_plot <- function(fit_name) {
+  curve <- tibble(arrival_day = 1:366, price = grid_pred[[fit_name]])
+  ggplot(mapping = aes(x = arrival_day, y = price)) +
+    geom_point(data = alike, alpha = 0.5, size = 1.2) +
+    geom_line(data = curve, color = okabe_ito[5], linewidth = 1) +
+    day_axis +
+    price_axis +
+    labs(x = "Day of arrival", y = "Price per night",
+         title = paste(nrow(alike), "training bookings alike in room",
+                       "and party"),
+         caption = typical_text)
+}
+curve_plots <- map(names(grid_pred), curve_plot)
+curve_plots <- do.call(patchwork::align_patches, curve_plots)
+
+# Number of distinct predictions along the year of the tree.
+tree_steps <- n_distinct(round(grid_pred$Tree, 6))
+
+# Mean price of the remaining bookings arriving on days 363 to 366
+# (December 28 to 31, 2016, a leap year) and earlier in December (days 336
+# to 362), for the prose; December appears only in 2016.
+december <- remaining |>
+  filter(arrival_day >= 336) |>
+  mutate(year_end = arrival_day >= 363)
+year_end_means <- tapply(december$price, december$year_end, mean)
+
+# Each curve's prediction on December 27 and on December 31.
+year_end_jump <- map(grid_pred, \(curve) curve[c(362, 366)])
+stopifnot(year_end_means[["TRUE"]] > 2 * year_end_means[["FALSE"]],
+          year_end_jump$Tree[2] > 2 * year_end_jump$Tree[1],
+          year_end_jump$Boosting[2] > 2 * year_end_jump$Boosting[1])
+```
+:::
+
+::: {.panel-tabset}
+#### Tree
+```{r curve-tree-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+curve_plots[[1]]
+```
+
+#### Random forest
+```{r curve-forest-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+curve_plots[[2]]
+```
+
+#### Boosting
+```{r curve-boost-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+curve_plots[[3]]
+```
+:::
+
+The pruned tree predicts `r tree_steps` different prices over the year
+for this booking, a few flat steps. The forest averages
+`r forest$ntree` trees whose steps fall in different places, so its curve
+is smoother, made of many small steps. Boosting's curve is a sum of
+`r big(B_cv)` shrunken trees of depth `r params$max_depth`; it also rises through the summer
+in many small steps. All three are step functions of the day of arrival,
+since every tree is.
+
+At the end of the year the price jumps: the remaining bookings arriving on
+December 28 to 31 have mean price `r fmt(year_end_means[["TRUE"]], 0)`,
+against `r fmt(year_end_means[["FALSE"]], 0)` earlier in December. The
+tree's curve jumps from `r fmt(year_end_jump$Tree[1], 0)` on December 27
+to `r fmt(year_end_jump$Tree[2], 0)` on December 31 and boosting's from
+`r fmt(year_end_jump$Boosting[1], 0)` to
+`r fmt(year_end_jump$Boosting[2], 0)`; the forest's rises less, from
+`r fmt(year_end_jump[["Random forest"]][1], 0)` to
+`r fmt(year_end_jump[["Random forest"]][2], 0)`.
+
+### Ensemble summary
+
+::: {.callout-note collapse="true"}
+### Code
+```{r ensemble-table}
+#| output: false
+# How each tree method grows and combines its trees.
+ensemble <- tribble(
+  ~Method, ~Trees, ~`Each tree is fit to`, ~Combination,
+  ~`Tuning parameters`, ~`Mainly reduces`,
+  "Decision tree", "one, pruned", "the training data", "none",
+  "`cp` (by CV)", "&ndash;",
+  "Random forest", "many, nearly full", "a bootstrap sample", "average",
+  "$m$ (by OOB); $B$ large enough", "variance",
+  "Boosting", "many, small", "the current residuals", "shrunken sum",
+  "$B$ (by CV); $\\nu$, $\\delta$ fixed", "bias"
+)
+ensemble_table <- knitr::kable(ensemble, align = "llllll")
+```
+:::
+
+```{r ensemble-table-display}
+#| echo: false
+ensemble_table
+```
+
+## Support vector machines
+
+### Credit applicants
+
+**Question.** Can the information on a credit application predict whether
+the credit turned out good or bad, and how much does a curved boundary add
+to a flat one?
+
+::: {.callout-note collapse="true"}
+### Code
+```{r applicants}
+#| output: false
+# Applicants with every variable recorded; bad is the second level, the
+# class coded y = 1.
+n_credit <- nrow(modeldata::credit_data)
+applicants <- modeldata::credit_data |>
+  drop_na() |>
+  mutate(Status = factor(Status, levels = c("good", "bad")))
+p_credit <- ncol(applicants) - 1
+
+# Number of features once the categorical variables are coded as dummy
+# variables, the columns svm() uses: it codes them without an intercept,
+# so the first categorical variable keeps a column for every level.
+q_credit <- ncol(model.matrix(Status ~ . - 1, data = applicants))
+```
+:::
+
+**Data.** `modeldata::credit_data` holds `r big(n_credit)` credit
+applications, `r big(nrow(applicants))` of them with every variable
+recorded, which are used here. The observations are **applicants**. The
+class is `Status`, `good` or `bad`, with `bad` coded $y_i = 1$ and `good`
+$y_i = -1$ for the support vector machines. The $p = `r p_credit`$
+explanatory variables are `Seniority`, `Age`, `Time`, `Income`,
+`Expenses`, `Assets`, `Debt`, `Amount` and `Price`, and the categorical
+`Home`, `Marital`, `Records` (yes or no) and `Job`. The documentation
+describes none of them; the readings used below, such as `Seniority` as
+years in the current job and `Records` as whether the applicant has
+records of past credit problems, are this review's reading of the names.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r applicant-plots}
+#| output: false
+# Class colors and shapes: good and bad.
+status_colors <- c(good = okabe_ito[5], bad = okabe_ito[4])
+status_shapes <- c(good = 16, bad = 17)
+
+# Seniority by class, among the training applicants defined below.
+seniority_plot_of <- function(data) {
+  ggplot(data, aes(x = Status, y = Seniority)) +
+    geom_violin(fill = "grey90",
+                scale = "width",
+                quantiles = c(0.25, 0.5, 0.75),
+                quantile.linetype = "solid") +
+    scale_y_continuous(breaks = seq(0, 50, by = 10),
+                       minor_breaks = seq(5, 45, by = 10),
+                       limits = c(0, 50)) +
+    labs(x = "Status", y = "Years in the current job",
+         title = paste(big(nrow(data)), "applicants"),
+         caption = "Lines: quartiles and median.")
+}
+
+# Share of bad credits by job and records.
+job_plot_of <- function(data) {
+  shares <- data |>
+    summarize(bad = mean(Status == "bad"), n = n(), .by = c(Job, Records))
+  ggplot(shares, aes(x = Job, y = 100 * bad,
+                     color = Records, shape = Records)) +
+    geom_point(size = 3) +
+    geom_text(aes(label = paste0("n = ", big(n))),
+              hjust = 0, nudge_x = 0.12, size = 3, show.legend = FALSE) +
+    scale_color_manual(values = okabe_ito[c(5, 4)]) +
+    scale_y_continuous(breaks = seq(0, 100, by = 20),
+                       minor_breaks = seq(10, 90, by = 20),
+                       limits = c(0, 100)) +
+    labs(x = "Job", y = "Bad credits (%)",
+         title = paste(big(nrow(data)), "applicants"),
+         caption = "n: number of applicants with that job and records.") +
+    theme(legend.position = "inside",
+          legend.position.inside = c(0.02, 0.98),
+          legend.justification = c(0, 1))
+}
+```
+:::
+
+### Training applicants
+
+```{r applicant-split}
+# 1,000 test applicants; the rest are the training applicants.
+credit_test_rows <- sample(nrow(applicants), n_test)
+credit_test <- applicants[credit_test_rows, ]
+credit_train <- applicants[-credit_test_rows, ]
+```
+
+A random `r big(nrow(credit_test))` applicants are the **test
+applicants**; the other
+`r big(nrow(credit_train))` are the **training applicants**, used to fit
+and tune every classifier.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r applicant-plot-objects}
+#| output: false
+seniority_plot <- seniority_plot_of(credit_train)
+job_plot <- job_plot_of(credit_train)
+
+# Summaries for the prose.
+bad_share <- mean(credit_train$Status == "bad")
+seniority_median <- tapply(credit_train$Seniority, credit_train$Status,
+                           median)
+records_bad <- tapply(credit_train$Status == "bad", credit_train$Records,
+                      mean)
+
+# The prose says the share of bad credits is highest for part-time jobs.
+job_bad <- tapply(credit_train$Status == "bad", credit_train$Job, mean)
+stopifnot(names(which.max(job_bad)) == "partime")
+```
+:::
+
+The tabs show the years in the current job by class, and the share of bad
+credits by type of job and by `Records`, for the training applicants.
+
+::: {.panel-tabset}
+#### Seniority
+```{r seniority-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+seniority_plot
+```
+
+#### Job and records
+```{r job-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4
+job_plot
+```
+:::
+
+Of the training applicants, `r pct(bad_share)` have a bad credit. Those
+with a bad credit have been in their job for less time, a median of
+`r seniority_median[["bad"]]` years against
+`r seniority_median[["good"]]`. The share of bad credits is
+`r pct(records_bad[["yes"]], 0)` among applicants with `Records` yes and
+`r pct(records_bad[["no"]], 0)` among the rest, and over both values of
+`Records` it is highest for part-time jobs. In both plots the classes overlap heavily: neither
+seniority nor job and records comes near separating them.
+
+### Support vector classifier
+
+The [maximal margin
+classifier](../09-svm/10-maximal-margin-classifier.qmd) separates two
+classes by the hyperplane with the widest margin, and exists only when the
+classes are separable. The [support vector
+classifier](../09-svm/20-support-vector-classifier.qmd) is the version for
+overlapping classes.
+
+- **Soft margin.** Each observation gets a slack $\epsilon_i \ge 0$
+(inside the margin when $0 < \epsilon_i \le 1$, on the wrong side of the
+hyperplane when $\epsilon_i > 1$), and the margin is maximized subject to a
+budget $\sum_i\epsilon_i \le C$. This $\epsilon_i$ is a slack, not the
+regression error $\epsilon$ of the bias-variance section.
+- **`cost`.** `svm()` solves the penalty form, minimizing
+$\tfrac12\|w\|^2 + \texttt{cost}\sum_i\epsilon_i$, where the hyperplane
+is $w_0 + w^\top x = 0$ and $w = \left(w_1, \ldots, w_q\right)$ holds its
+weights on the $q = `r q_credit`$ features (the `r p_credit` explanatory
+variables with the categorical ones coded as dummy variables), so the
+margin is $1/\|w\|$: a large `cost` is a
+small budget and a narrow margin.
+- **Support vectors.** Only the observations on or inside the margin or on
+the wrong side determine the hyperplane.
+- **Scale.** A margin is a distance, so `svm()` standardizes the features.
+- **Tuning.** `cost`, by 10-fold cross-validation with `tune()`.
+
+```{r svc-fit}
+# Support vector classifier: linear kernel, cost = 1.
+svc <- svm(Status ~ ., data = credit_train, kernel = "linear", cost = 1)
+c(support_vectors = svc$tot.nSV,
+  test_error = error_rate(credit_test$Status, predict(svc, credit_test)))
+```
+
+### Radial kernel
+
+A [support vector machine](../09-svm/30-support-vector-machines.qmd)
+replaces the inner product in the support vector classifier with a kernel.
+The fitted classifier is
+
+$$\hat f(x) = \hat w_0 + \sum_{i \in \mathcal{S}}\hat\alpha_i K(x, x_i), \qquad K(x_i, x_{i'}) = \exp\left[-\gamma\sum_{j=1}^q\left(x_{ij} - x_{i'j}\right)^2\right],$$
+
+where
+
+- $\mathcal{S}$ is the set of support vectors, $\hat\alpha_i$ the weight of
+support vector $i$, signed like $y_i$ (unrelated to a tree's
+cost-complexity $\alpha$), and $\hat w_0$ the intercept,
+- $x_{ij}$ is the standardized value of feature $j$ for observation $i$,
+- $K(x_i, x_{i'})$ is the **radial kernel** (always written with its two
+arguments; $K$ is the number of clusters later in this review), and
+- $\gamma > 0$ sets how fast the kernel falls with distance.
+
+A new observation $x^*$ is classified by the sign of
+$\hat f\left(x^*\right)$. The
+radial kernel is local: a support vector far from $x^*$ contributes almost
+nothing. A small $\gamma$ makes each support vector's influence wide and
+the boundary smooth; a large $\gamma$ makes it narrow, until the boundary
+is a set of islands around the training observations. The tuning
+parameters are `cost` and $\gamma$, chosen together by 10-fold
+cross-validation over a grid.
+
+```{r svm-fit}
+# Support vector machine: radial kernel, svm()'s default cost and gamma.
+svm_radial <- svm(Status ~ ., data = credit_train, kernel = "radial")
+c(gamma = svm_radial$gamma,
+  support_vectors = svm_radial$tot.nSV,
+  test_error = error_rate(credit_test$Status,
+                          predict(svm_radial, credit_test)))
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r svm-summaries}
+#| output: false
+# Test error of classifying every test applicant good, the larger class.
+all_good_test <- mean(credit_test$Status == "bad")
+svc_test <- error_rate(credit_test$Status, predict(svc, credit_test))
+radial_test <- error_rate(credit_test$Status,
+                          predict(svm_radial, credit_test))
+
+# svm()'s default gamma is 1 over the number of columns of the features.
+n_features <- ncol(svc$SV)
+stopifnot(abs(svm_radial$gamma - 1 / n_features) < 1e-12,
+          n_features == q_credit)
+```
+:::
+
+The `r p_credit` explanatory variables become $`r n_features`$ features
+once the categorical ones are coded as dummy variables, and `svm()`'s
+default $\gamma$ is $1/`r n_features`$. With `svm()`'s defaults, the radial
+kernel's test error rate is `r pct(radial_test)` and the linear support
+vector classifier's `r pct(svc_test)`, against `r pct(all_good_test)` for
+classifying every test applicant `good`. Neither is tuned yet; the
+comparison section below tunes both.
+
+## Bias-variance trade-off
+
+### Training samples
+
+The study below draws $M$ training samples, each a different random $n$
+of the remaining bookings.
+
+```{r samples}
+# M = 40 training samples of n = 500 remaining bookings.
+M <- 40
+samples <- map(seq_len(M), \(s) sample(nrow(remaining), n))
+```
+
+The tabs plot the first three of the $M = `r M`$ samples, each of
+$n = `r n`$ bookings.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r sample-plots}
+#| output: false
+# The first three training samples, price against day of arrival.
+sample_plot <- function(s) {
+  ggplot(remaining[samples[[s]], ], aes(x = arrival_day, y = price)) +
+    geom_point(alpha = 0.5, size = 1) +
+    day_axis +
+    price_axis +
+    labs(x = "Day of arrival", y = "Price per night",
+         title = paste(n, "bookings"))
+}
+sample_plots <- map(1:3, sample_plot)
+
+# Bookings shared by the first two samples.
+shared_12 <- length(intersect(samples[[1]], samples[[2]]))
+```
+:::
+
+::: {.panel-tabset}
+#### Sample 1
+```{r sample-1-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+sample_plots[[1]]
+```
+
+#### Sample 2
+```{r sample-2-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+sample_plots[[2]]
+```
+
+#### Sample 3
+```{r sample-3-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+sample_plots[[3]]
+```
+:::
+
+All three show the summer peak, but the individual points differ: the
+first two samples share only `r shared_12` of their `r n` bookings. A method
+fit to each sample gives a different $\hat f$, and how much those fits
+differ at a given booking is the variance of the method's prediction
+there.
+
+### Fixed-point decomposition
+
+The [Regression](../02-learning/20-regression.qmd) lecture decomposed the
+expected squared prediction error at a fixed value $x_0$ of the
+explanatory variables:
+
+$$E\left[\left(Y_0-\hat{f}(x_0)\right)^2\right] = Var\left[\hat{f}(x_0)\right] + \left\{Bias\left[\hat{f}(x_0)\right]\right\}^2 + Var[\epsilon],$$
+
+where
+
+- $Y_0 = f(x_0) + \epsilon_0$ is a new response at $x_0$, with error
+$\epsilon_0$ independent of the training data,
+- the expectation and the variance are over training samples (and, on the
+left, over $\epsilon_0$), with $x_0$ fixed,
+- $Bias\left[\hat{f}(x_0)\right] = E\left[\hat{f}(x_0)\right] - f(x_0)$,
+and
+- $Var[\epsilon] = \sigma^2$ is the irreducible error, the variance of
+the error (not the variance of one tree's prediction, as in the Random
+forests bullet).
+
+A repeated-sample study estimates these terms at the test bookings. Index
+the test bookings by $i \in \mathcal{T}$ and the training samples by
+$s = 1, \ldots, M$, and write $\hat f^{(s)}(x_i)$ for the prediction of
+test booking $i$ from one method, at one value of its tuning parameter,
+fit to sample $s$. Then
+
+$$\bar f(x_i) = \frac{1}{M}\sum_{s=1}^M\hat f^{(s)}(x_i), \qquad \text{Variance} = \frac{1}{|\mathcal{T}|}\sum_{i \in \mathcal{T}}\frac{1}{M}\sum_{s=1}^M\left[\hat f^{(s)}(x_i) - \bar f(x_i)\right]^2,$$
+
+$$\text{MSE} = \frac{1}{|\mathcal{T}|}\sum_{i \in \mathcal{T}}\frac{1}{M}\sum_{s=1}^M\left[y_i - \hat f^{(s)}(x_i)\right]^2,$$
+
+where
+
+- $\mathcal{T}$ is the set of the $|\mathcal{T}| = `r big_math(nrow(test))`$
+test bookings, and $y_i$ the price of test booking $i$,
+- $s$ indexes the training samples ($m$ keeps its meaning, the number of
+variables tried per split), and $M = `r M`$ is their number, each of
+$n = `r n`$ of the `r big(nrow(remaining))` remaining bookings,
+- $\bar f(x_i)$ is the average prediction of test booking $i$ over the
+samples,
+- $\text{Variance}$ is the spread of the predictions around their average,
+averaged over the test bookings, and
+- $\text{MSE}$ is the test MSE, averaged over the samples.
+
+Writing
+$y_i - \hat f^{(s)}(x_i) = \left[y_i - \bar f(x_i)\right] + \left[\bar f(x_i) - \hat f^{(s)}(x_i)\right]$
+and squaring, the cross term sums to zero over $s$, because the
+predictions average to $\bar f(x_i)$. So
+
+$$\text{MSE} = \text{Variance} + \frac{1}{|\mathcal{T}|}\sum_{i \in \mathcal{T}}\left[y_i - \bar f(x_i)\right]^2.$$
+
+**What the study can estimate.**
+
+- $\text{Variance}$ estimates $Var\left[\hat f(x_i)\right]$ averaged over
+the test bookings, for training samples drawn from the remaining bookings
+(with divisor $M$, so low by a factor $(M - 1)/M$). The remaining bookings
+are a finite pool, but each sample is only
+$n/N$ = `r pct(n / nrow(remaining))` of its
+$N = `r big_math(nrow(remaining))`$ bookings, so samples from it behave
+nearly like samples from the hotel's bookings at large. For a random forest the variance also includes the
+algorithm's own randomness, the bootstrap samples and the variables drawn
+at each split, which a fit to the same sample would redraw.
+- The last term, $\text{MSE} - \text{Variance}$, estimates the squared bias
+plus the irreducible error. The test bookings are never in a training
+sample, so $y_i = f(x_i) + \epsilon_i$ with $\epsilon_i$ independent of
+the samples, $E\left[\bar f(x_i)\right] = E\left[\hat f(x_i)\right]$, and
+$E\left[\left(y_i - \bar f(x_i)\right)^2\right] = \left\{Bias\left[\hat f(x_i)\right]\right\}^2 + Var\left[\bar f(x_i)\right] + \sigma^2$.
+The samples are drawn independently, so the middle term is
+$Var\left[\hat f(x_i)\right]/M$; it is ignored here, and the Regression
+curves subsection checks that it is small.
+
+**What it cannot estimate.** The squared bias and $\sigma^2$ separately.
+That would need $f(x_i)$, the mean price at $x_i$, which is unknown, or
+several bookings with exactly the same $x_i$ to measure $\sigma^2$, which
+the data do not have. Two things still follow:
+
+- Every fit has the same $\sigma^2$, so a difference in
+$\text{MSE} - \text{Variance}$ between two fits estimates the difference
+in their squared bias.
+- A squared bias is at least 0, so the smallest
+$\text{MSE} - \text{Variance}$ over all the fits is an estimate of an
+upper bound for $\sigma^2$. It is an estimate, with the sampling error of
+the `r big(nrow(test))` test bookings, and as the minimum over many fits it
+is biased low.
+
+$f$ here is the mean price given these `r p` explanatory variables;
+whatever else moves the price, such as the exact room or the date the
+booking was made, is part of $\epsilon$. Nothing requires $\sigma^2$ to be
+the same at every $x$, so the bound is for $\sigma^2$ averaged over the
+test bookings.
+
+### Study
+
+The chunk runs the study for one method, the random forest with
+`randomForest()`'s default $m$: each of the $M$ training samples gets its
+own forest, which predicts the test bookings, and the three averages
+follow from the matrix of predictions.
+
+```{r study-forest}
+# Each training sample's forest of 300 trees predicts the test bookings,
+# tree by tree.
+n_tree_study <- 300
+forest_runs <- map(samples, \(rows) {
+  fit <- randomForest(price ~ ., data = remaining[rows, ],
+                      ntree = n_tree_study)
+  predict(fit, test, predict.all = TRUE)
+})
+
+# Forest predictions: one column per training sample; the averages.
+pred <- sapply(forest_runs, \(run) run$aggregate)
+f_bar <- rowMeans(pred)
+c(variance = mean((pred - f_bar)^2),
+  mse = mean((test$price - pred)^2),
+  mse_minus_variance = mean((test$price - f_bar)^2))
+```
+
+Each forest has `r n_tree_study` trees. The other fits are made the same
+way, from the same $M$ samples, on a grid of values of each method's
+tuning parameter, defined in the callout.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r study-grids}
+#| output: false
+# Grids of tuning values.
+leaf_grid <- 2^(1:8)
+m_grid <- seq_len(p)
+k_grid <- c(1, 2, 5, 10, 20, 50, 100, 200, n_tree_study)
+B_grid <- c(1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000)
+depth_grid <- c(1, 2, 3, 4, 6, 8)
+B_depth <- 300
+
+# A grid written out for the prose, with thousands separators.
+grid_text <- function(values) {
+  paste(big_math(values), collapse = ", ")
+}
+```
+:::
+
+- **Tree:** the full tree of each sample, pruned to the subtree with at most
+$L$ leaves, on a grid of $L = 2, 4, 8, \ldots, `r max(leaf_grid)`$ (powers
+of 2).
+- **Random forest:** $m = `r grid_text(m_grid)`$, each forest with
+`r n_tree_study` trees.
+- **Forest size:** the default-$m$ forests above, using only their first
+$k$ trees, $k = `r grid_text(k_grid)`$.
+- **Boosting:** $\nu = `r params$learning_rate`$ and
+$\delta = `r params$max_depth`$, predicting with the first $B$
+trees of one run of $`r big_math(max(B_grid))`$,
+$B = `r grid_text(B_grid)`$.
+- **Boosting depth:** $\nu = `r params$learning_rate`$ and
+$B = `r B_depth`$, with
+$\delta = `r grid_text(depth_grid)`$.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r study}
+#| output: false
+
+# randomForest()'s default m for a numeric response, as the forest of the
+# Tree ensembles section used.
+m_default <- max(floor(p / 3), 1)
+stopifnot(m_default == forest$mtry)
+other_m <- setdiff(m_grid, m_default)
+
+# Predictions of the test bookings from one training sample: one matrix
+# per method, a row per test booking and a column per tuning value.
+sample_predictions <- function(rows) {
+  sample_data <- remaining[rows, ]
+
+  # Trees: the full tree pruned to at most L leaves, for each L.
+  full <- rpart(price ~ ., data = sample_data, control = full_control)
+  cp_seq <- full$cptable
+  tree <- sapply(leaf_grid, \(L) {
+    row <- max(which(cp_seq[, "nsplit"] + 1 <= L))
+    predict(prune(full, cp = cp_seq[row, "CP"]), test)
+  })
+
+  # Forests at every m except the default, fit in the chunk above.
+  forest_other <- sapply(other_m, \(m) {
+    fit <- randomForest(price ~ ., data = sample_data, mtry = m,
+                        ntree = n_tree_study)
+    predict(fit, test)
+  })
+
+  # Boosting with depth 3: one run of max(B_grid) trees predicts at every
+  # B.
+  x_sample <- model.matrix(price ~ . - 1, data = sample_data)
+  d_sample <- xgb.DMatrix(x_sample, label = sample_data$price,
+                          nthread = 1)
+  run <- xgb.train(params, d_sample, nrounds = max(B_grid))
+  boost <- sapply(B_grid, \(B) {
+    predict(run, d_test, iterationrange = c(1, B))
+  })
+
+  # Boosting with B_depth trees of each depth.
+  depth <- sapply(depth_grid, \(d) {
+    depth_params <- xgb.params(learning_rate = 0.1, max_depth = d,
+                               nthread = 1)
+    fit <- xgb.train(depth_params, d_sample, nrounds = B_depth)
+    predict(fit, d_test)
+  })
+
+  list(tree = tree, forest_other = forest_other, boost = boost,
+       depth = depth)
+}
+runs <- map(samples, sample_predictions)
+
+# Forest predictions at every m, the default m's column from the chunk
+# above; forest-size predictions from its first k trees.
+forest_pred <- map(seq_len(M), \(s) {
+  out <- matrix(NA, nrow(test), p)
+  out[, other_m] <- runs[[s]]$forest_other
+  out[, m_default] <- pred[, s]
+  out
+})
+size_pred <- map(forest_runs, \(run) {
+  sapply(k_grid, \(k) {
+    rowMeans(run$individual[, seq_len(k), drop = FALSE])
+  })
+})
+
+# Variance, test MSE, and MSE minus variance at each tuning value, from a
+# list (over samples) of prediction matrices.
+decompose <- function(pred_list, values) {
+  # Test booking x tuning value x training sample.
+  pred_array <- simplify2array(pred_list)
+  f_bar <- apply(pred_array, c(1, 2), mean)
+  spread <- sweep(pred_array, c(1, 2), f_bar)
+  error <- sweep(pred_array, 1, test$price)
+  rest_i <- (test$price - f_bar)^2
+  tibble(value = values,
+         variance = apply(spread^2, 2, mean),
+         mse = apply(error^2, 2, mean),
+         rest = colMeans(rest_i),
+         rest_i = map(seq_along(values), \(j) rest_i[, j]))
+}
+curves <- list(
+  Tree = decompose(map(runs, "tree"), leaf_grid),
+  `Random forest` = decompose(forest_pred, m_grid),
+  `Forest size` = decompose(size_pred, k_grid),
+  Boosting = decompose(map(runs, "boost"), B_grid),
+  `Boosting depth` = decompose(map(runs, "depth"), depth_grid)
+)
+
+# The identity MSE = variance + rest holds to rounding error.
+gaps <- map_dbl(curves, \(cv) max(abs(cv$mse - cv$variance - cv$rest)))
+stopifnot(max(gaps) < 1e-6)
+
+# The forest chunk's printed values equal the default-m point.
+forest_default <- filter(curves$`Random forest`, value == m_default)
+stopifnot(abs(forest_default$variance - mean((pred - f_bar)^2)) < 1e-8)
+
+# Upper bound for sigma^2: the smallest MSE minus variance over all fits.
+all_curves <- bind_rows(curves, .id = "method")
+bound_row <- slice_min(all_curves, rest, n = 1, with_ties = FALSE)
+sigma2_bound <- bound_row$rest
+sigma2_fit <- bound_row$method
+
+# Its standard error over the test bookings, and its value by season:
+# the mean of (y_i - f_bar(x_i))^2 over the test bookings arriving in each
+# quarter of the year.
+bound_i <- bound_row$rest_i[[1]]
+bound_se <- sd(bound_i) / sqrt(length(bound_i))
+quarter_names <- c("January to March", "April to June",
+                   "July to September", "October to December")
+bound_by_quarter <- tibble(quarter = cut(test$arrival_day,
+                                         c(0, 91, 182, 274, 366),
+                                         labels = quarter_names),
+                           rest = bound_i) |>
+  summarize(rest = mean(rest), .by = quarter) |>
+  arrange(rest)
+
+# The prose says the largest is in the summer quarter, when prices peak.
+stopifnot(tail(bound_by_quarter$quarter, 1) == "July to September")
+
+# Variance of the price among the test bookings, the MSE of predicting
+# by their mean.
+price_var <- mean((test$price - mean(test$price))^2)
+```
+:::
+
+### Prediction spread
+
+::: {.callout-note collapse="true"}
+### Code
+```{r spread-plots}
+#| output: false
+# Eight test bookings, and their predictions over the training samples by
+# a tree of 2 leaves (a stump), a tree of 256 leaves, and the default-m
+# forest.
+shown <- 1:8
+booking_labels <- paste("Booking", shown)
+spread_fits <- list(
+  `Tree, 2 leaves` = map(runs, \(r) r$tree[shown, leaf_grid == 2]),
+  `Tree, 256 leaves` = map(runs, \(r) r$tree[shown, leaf_grid == 256]),
+  `Random forest` = map(seq_len(M), \(s) pred[shown, s])
+)
+
+# Observed prices of the eight bookings, as crosses.
+crosses <- tibble(booking = factor(booking_labels, levels = booking_labels),
+                  price = test$price[shown])
+
+spread_plot <- function(fit_name) {
+  spread <- tibble(booking = factor(rep(booking_labels, M),
+                                    levels = booking_labels),
+                   price = unlist(spread_fits[[fit_name]]))
+  ggplot(spread, aes(x = booking, y = price)) +
+    geom_violin(fill = "grey90",
+                scale = "width",
+                quantiles = c(0.25, 0.5, 0.75),
+                quantile.linetype = "solid") +
+    geom_point(data = crosses, shape = 4, size = 3, stroke = 1.3,
+               color = okabe_ito[4]) +
+    scale_y_continuous(breaks = seq(0, 300, by = 50),
+                       minor_breaks = seq(25, 325, by = 50),
+                       limits = c(0, 325),
+                       expand = expansion(0)) +
+    labs(x = "Test booking", y = "Predicted price",
+         title = paste(M, "training samples of", n, "bookings"),
+         caption = paste("Lines: quartiles and median;",
+                         "cross: the booking's observed price."))
+}
+spread_plots <- map(names(spread_fits), spread_plot)
+
+# The predictions fall inside the axis limits.
+stopifnot(all(unlist(spread_fits) < 325),
+          all(unlist(spread_fits) > 0),
+          all(crosses$price < 325))
+
+# Average over the eight bookings of the standard deviation of their
+# predictions over the samples.
+spread_sd <- map_dbl(spread_fits, \(fits) {
+  mean(apply(simplify2array(fits), 1, sd))
+})
+
+# Samples in which the stump puts all eight bookings in the same leaf.
+stump_same_leaf <- sum(map_lgl(spread_fits[[1]], \(pred) {
+  n_distinct(round(pred, 8)) == 1
+}))
+```
+:::
+
+The tabs show, for eight test bookings, the predictions of the $M = `r M`$
+fits of three methods: a tree pruned to 2 leaves (a stump), a tree pruned
+to 256 leaves, and the default-$m$ random forest. Each violin is one booking's
+`r M` predictions.
+
+::: {.panel-tabset}
+#### Tree, 2 leaves
+```{r spread-small-figure}
+#| echo: false
+#| fig-width: 8
+#| fig-height: 4
+spread_plots[[1]]
+```
+
+#### Tree, 256 leaves
+```{r spread-large-figure}
+#| echo: false
+#| fig-width: 8
+#| fig-height: 4
+spread_plots[[2]]
+```
+
+#### Random forest
+```{r spread-forest-figure}
+#| echo: false
+#| fig-width: 8
+#| fig-height: 4
+spread_plots[[3]]
+```
+:::
+
+The stump predicts one of two values for each sample, and for most
+samples those values are close to the other samples'. Its eight violins
+nearly coincide: in `r stump_same_leaf` of the `r M` samples all eight
+bookings fall in the same leaf. The tree of 256
+leaves moves with the sample, and its predictions of one booking spread
+over a wide range: the standard deviation of a
+booking's predictions over the samples, averaged over the eight, is
+`r fmt(spread_sd[[2]], 0)`, against `r fmt(spread_sd[[1]], 0)` for
+the stump and `r fmt(spread_sd[[3]], 0)` for the forest. A cross is one
+observed price, which includes its booking's $\epsilon_i$, so the squared
+distance from a violin's center to its cross does not by itself measure
+squared bias; averaged over all the test bookings, it measures squared
+bias plus irreducible error (plus $\text{Variance}/M$), as defined above.
+
+### Regression curves
+
+::: {.callout-note collapse="true"}
+### Code
+```{r curve-plot-objects}
+#| output: false
+# The three curves, in legend order.
+term_labels <- c("Test MSE", "Squared bias + irreducible error",
+                 "Variance")
+
+# Upper limit of the vertical axis, shared by every tab; values above are
+# clipped.
+bv_ylim <- c(0, 2000)
+bv_y <- scale_y_continuous(breaks = seq(0, 2000, by = 500),
+                           minor_breaks = seq(250, 1750, by = 500),
+                           expand = expansion(0))
+
+# Horizontal axes, one per tab.
+leaf_axis <- scale_x_log10(breaks = leaf_grid,
+                           minor_breaks = NULL)
+m_axis <- scale_x_continuous(breaks = seq(2, 10, by = 2),
+                             minor_breaks = seq(1, 11, by = 2),
+                             limits = c(0.7, 11.3),
+                             expand = expansion(0))
+k_axis <- scale_x_log10(breaks = c(1, 10, 100),
+                        minor_breaks = 10^c(0.5, 1.5, 2.5),
+                        limits = c(0.8, 400),
+                        expand = expansion(0))
+B_axis <- scale_x_log10(breaks = 10^(0:3),
+                        minor_breaks = 10^c(0.5, 1.5, 2.5, 3.5),
+                        labels = scales::label_comma(),
+                        limits = c(0.8, 2500),
+                        expand = expansion(0))
+depth_axis <- scale_x_continuous(breaks = seq(2, 8, by = 2),
+                                 minor_breaks = seq(1, 7, by = 2),
+                                 limits = c(0.7, 8.3),
+                                 expand = expansion(0))
+bv_axes <- list(
+  Tree = list(leaf_axis, "Number of leaves L (log scale)"),
+  `Random forest` = list(m_axis, "Variables tried per split m"),
+  `Forest size` = list(k_axis, "Number of trees k (log scale)"),
+  Boosting = list(B_axis, "Number of trees B (log scale)"),
+  `Boosting depth` = list(depth_axis, expression("Tree depth" ~ delta))
+)
+
+# One plot per method: the three curves against the tuning value, the
+# bound for sigma^2 as a dotted line.
+bv_plot <- function(method) {
+  long <- curves[[method]] |>
+    transmute(value,
+              `Test MSE` = mse,
+              `Squared bias + irreducible error` = rest,
+              Variance = variance) |>
+    pivot_longer(-value, names_to = "term", values_to = "estimate") |>
+    mutate(term = factor(term, levels = term_labels))
+  ggplot(long, aes(x = value, y = estimate,
+                   color = term, linetype = term, shape = term)) +
+    geom_hline(yintercept = sigma2_bound, color = "grey40",
+               linetype = "dotted") +
+    geom_line(linewidth = 0.8) +
+    geom_point(size = 2) +
+    bv_axes[[method]][[1]] +
+    bv_y +
+    coord_cartesian(ylim = bv_ylim) +
+    scale_color_manual(values = okabe_ito[c(4, 5, 3)]) +
+    scale_linetype_manual(values = c("solid", "dashed", "dotdash")) +
+    scale_shape_manual(values = c(16, 17, 15)) +
+    labs(x = bv_axes[[method]][[2]], y = "Squared price",
+         color = NULL, linetype = NULL, shape = NULL,
+         title = paste(M, "training samples of", n, "bookings"),
+         caption = paste("Dotted line: smallest squared bias +",
+                         "irreducible error over all fits.",
+                         "Values above", big(bv_ylim[2]),
+                         "are clipped.")) +
+    theme(legend.position = "inside",
+          legend.position.inside = c(0.98, 0.98),
+          legend.justification = c(1, 1),
+          legend.background = element_rect(color = "grey80"))
+}
+bv_plots <- map(names(curves), bv_plot)
+bv_plots <- do.call(patchwork::align_patches, bv_plots)
+
+# The value of a column at the tuning value with the smallest test MSE,
+# and at the ends of the grid.
+best_of <- function(method) {
+  slice_min(curves[[method]], mse, n = 1)
+}
+end_of <- function(method, which_end) {
+  cv <- curves[[method]]
+  if (which_end == "low") cv[1, ] else cv[nrow(cv), ]
+}
+
+# The tree, the forest and boosting have interior minima (a U); checked
+# for the prose.
+for (method in c("Tree", "Boosting", "Boosting depth")) {
+  best_value <- best_of(method)$value
+  stopifnot(best_value > min(curves[[method]]$value),
+            best_value < max(curves[[method]]$value))
+}
+
+# Variance rises and squared bias + sigma^2 falls from the low end to the
+# high end for every method except forest size.
+for (method in c("Tree", "Random forest", "Boosting", "Boosting depth")) {
+  stopifnot(end_of(method, "high")$variance >
+              end_of(method, "low")$variance,
+            end_of(method, "high")$rest < end_of(method, "low")$rest)
+}
+
+# Boosting depth: stumps have the largest squared bias + sigma^2, which is
+# smallest at depth 3 or 4 and larger again at the deepest trees.
+depth_curve <- curves$`Boosting depth`
+depth_rest <- set_names(depth_curve$rest, depth_curve$value)
+depth_rest_min <- depth_curve$value[which.min(depth_curve$rest)]
+stopifnot(which.max(depth_curve$rest) == 1,
+          depth_rest_min %in% c(3, 4),
+          tail(depth_rest, 1) > max(depth_rest[c("3", "4")]))
+
+# Forest size: variance falls; the other term falls by about as much as
+# Variance / M, the part of it that is neither bias nor sigma^2.
+size_curve <- curves$`Forest size`
+stopifnot(size_curve$variance[1] > tail(size_curve$variance, 1))
+size_rest_range <- diff(range(size_curve$rest))
+size_vm_drop <- (size_curve$variance[1] - tail(size_curve$variance, 1)) / M
+
+# Smallest test MSE of each method over its grid.
+best_mse <- map_dbl(c("Tree", "Random forest", "Boosting"),
+                    \(method) best_of(method)$mse)
+
+# The forest's largest variance is below that of every tree with 4 or
+# more leaves.
+tree_curve <- curves$Tree
+stopifnot(end_of("Random forest", "high")$variance <
+            min(tree_curve$variance[tree_curve$value >= 4]))
+
+# Largest share of MSE minus variance that variance / M could be.
+vm_share <- max(all_curves$variance / M / all_curves$rest)
+
+# The forest and boosting at their best: which has the smaller test MSE,
+# and how their variance and other term compare.
+forest_best <- best_of("Random forest")
+boost_best <- best_of("Boosting")
+winner_text <- if (boost_best$mse < forest_best$mse) {
+  "Boosting has the smallest test MSE"
+} else {
+  "The forest has the smallest test MSE"
+}
+tradeoff_text <- paste0(
+  "At their best values, the forest has variance ",
+  fmt(forest_best$variance, 0), " and squared bias plus irreducible ",
+  "error ", fmt(forest_best$rest, 0), "; boosting has ",
+  fmt(boost_best$variance, 0), " and ", fmt(boost_best$rest, 0), "."
+)
+if (boost_best$variance > forest_best$variance &&
+    boost_best$rest < forest_best$rest) {
+  tradeoff_text <- paste(tradeoff_text,
+                         "Boosting reaches a smaller bias at the price of",
+                         "more variance; the forest keeps its variance",
+                         "low by averaging.")
+}
+```
+:::
+
+The tabs plot the three estimates against each method's tuning value: the
+test MSE, the variance, and their difference, the squared bias plus the
+irreducible error. The dotted line is the smallest value of that
+difference over every fit in the study, `r fmt(sigma2_bound, 0)`
+(from the `r sigma2_fit` fits), the estimated upper bound for
+$\sigma^2$.
+
+::: {.panel-tabset}
+#### Tree
+```{r bv-tree-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4.2
+bv_plots[[1]]
+```
+
+#### Random forest
+```{r bv-forest-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4.2
+bv_plots[[2]]
+```
+
+#### Forest size
+```{r bv-size-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4.2
+bv_plots[[3]]
+```
+
+#### Boosting
+```{r bv-boost-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4.2
+bv_plots[[4]]
+```
+
+#### Boosting depth
+```{r bv-depth-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4.2
+bv_plots[[5]]
+```
+:::
+
+- **Tree.** From 2 to 256 leaves the variance rises from
+`r fmt(end_of("Tree", "low")$variance, 0)` to
+`r fmt(end_of("Tree", "high")$variance, 0)`, and the squared bias plus
+irreducible error falls from `r fmt(end_of("Tree", "low")$rest, 0)` to
+`r fmt(end_of("Tree", "high")$rest, 0)`. The test MSE is smallest,
+`r fmt(best_of("Tree")$mse, 0)`, at $L = `r best_of("Tree")$value`$ leaves.
+- **Random forest.** As $m$ grows from 1 to $p = `r p`$ (bagging), the
+variance rises from `r fmt(end_of("Random forest", "low")$variance, 0)` to
+`r fmt(end_of("Random forest", "high")$variance, 0)` and the squared bias
+plus irreducible error falls from
+`r fmt(end_of("Random forest", "low")$rest, 0)` to
+`r fmt(end_of("Random forest", "high")$rest, 0)`: with $m = 1$ a split
+must often use a variable that matters little. The test MSE is smallest,
+`r fmt(best_of("Random forest")$mse, 0)`, at
+$m = `r best_of("Random forest")$value`$, and changes little for larger $m$.
+Even at its largest, the forest's variance is below the variance of every
+tree with 4 or more leaves.
+- **Forest size.** Adding trees lowers the variance, from
+`r fmt(size_curve$variance[1], 0)` for one tree to
+`r fmt(tail(size_curve$variance, 1), 0)` for
+`r max(k_grid)`: the variance includes each tree's bootstrap sample and
+variable draws, and averaging more trees averages that randomness away.
+The squared bias plus irreducible error varies over a range of only
+`r fmt(size_rest_range, 0)`, about the
+`r fmt(size_vm_drop, 0)` by which $\text{Variance}/M$, the part of it
+that is neither bias nor $\sigma^2$, falls from one tree to
+`r max(k_grid)`: the average of $k$ trees has the same expectation as one
+tree. The number of trees is not a flexibility knob, and the test MSE
+only falls as trees are added.
+- **Boosting.** With few trees the fit is near the mean, with high bias
+and almost no variance. As $B$ grows the squared bias plus irreducible
+error falls fast and the variance rises slowly; the test MSE is smallest,
+`r fmt(best_of("Boosting")$mse, 0)`, at
+$B = `r big_math(best_of("Boosting")$value)`$, and rises after it:
+boosting overfits when $B$ is too large.
+- **Boosting depth.** With $B = `r B_depth`$, the variance rises with the
+depth, from `r fmt(end_of("Boosting depth", "low")$variance, 0)` for
+stumps to `r fmt(end_of("Boosting depth", "high")$variance, 0)` at
+$\delta = `r max(depth_grid)`$. The squared bias plus irreducible error
+falls from `r fmt(end_of("Boosting depth", "low")$rest, 0)` for stumps to
+about its smallest at $\delta = 3$ or 4, `r fmt(depth_rest[["3"]], 0)` and
+`r fmt(depth_rest[["4"]], 0)`, too close to tell apart, and rises by
+$\delta = `r max(depth_grid)`$ to
+`r fmt(end_of("Boosting depth", "high")$rest, 0)`: a more flexible fit is
+not always less biased on average. The test MSE is smallest at
+$\delta = `r best_of("Boosting depth")$value`$.
+
+The best test MSEs on the grids are `r fmt(best_mse[1], 0)` for the tree,
+`r fmt(best_mse[2], 0)` for the forest and `r fmt(best_mse[3], 0)` for
+boosting, against `r fmt(price_var, 0)` for predicting every test booking
+by the test bookings' own mean price, a baseline that uses the test data
+and so is not available to any fit (the training mean gave
+`r fmt(mean_test, 0)` above). `r winner_text`. `r tradeoff_text` In every
+fit, $\text{Variance}/M$ is at most `r pct(vm_share)` of
+$\text{MSE} - \text{Variance}$, so ignoring it changes little.
+
+The estimated upper bound for $\sigma^2$, `r fmt(sigma2_bound, 0)`, has a
+standard error of `r fmt(bound_se, 0)` over the test bookings, and it is
+an average over the year. Computed separately for the test bookings
+arriving in each quarter, the same quantity, an upper bound for
+$\sigma^2$ within that quarter, is at most
+`r fmt(bound_by_quarter$rest[1], 0)` for
+`r bound_by_quarter$quarter[1]` and as large as
+`r fmt(tail(bound_by_quarter$rest, 1), 0)` for
+`r tail(bound_by_quarter$quarter, 1)`; the summer value may reflect bias
+as well as irreducible error.
+
+### Classification curves
+
+For a class, the error rate is not a squared difference, and it has no
+additive decomposition of that form into a variance and a squared bias.
+The classification study therefore shows only the training and test
+error rates. The `r big(nrow(credit_train))` training applicants serve as
+the **applicant pool**, the role the remaining bookings played: each of
+$M = `r M`$ training samples is $n = `r n`$ applicants drawn from the
+pool, its training error is the error rate on those $n$, and its test
+error the error rate on the test applicants. The grids of tuning values
+are defined in the callout.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r class-grids}
+#| output: false
+# Grids of tuning values: half powers of 10 for cost and gamma.
+class_leaf_grid <- 2^(1:7)
+svc_cost_grid <- 10^seq(-3, 2, by = 0.5)
+gamma_grid <- 10^seq(-3, 1, by = 0.5)
+radial_cost_grid <- 10^seq(-2, 3, by = 0.5)
+gamma_default <- svm_radial$gamma
+
+# Labels for powers of 10: 0.001, 1, 1,000.
+power_label <- function(x) {
+  format(x, scientific = FALSE, drop0trailing = TRUE, trim = TRUE,
+         big.mark = ",")
+}
+
+# Smallest and largest value of a grid, for the prose.
+grid_ends <- function(values) {
+  power_label(range(values))
+}
+```
+:::
+
+- **Classification tree:** pruned to at most $L$ leaves,
+$L = 2, 4, 8, \ldots, `r max(class_leaf_grid)`$ (powers of 2).
+- **Support vector classifier:** `cost` from
+`r grid_ends(svc_cost_grid)[1]` to `r grid_ends(svc_cost_grid)[2]`.
+- **Support vector machine, $\gamma$:** radial kernel, $\gamma$ from
+`r grid_ends(gamma_grid)[1]` to `r grid_ends(gamma_grid)[2]`, with
+`cost` = 1, `svm()`'s default.
+- **Support vector machine, `cost`:** radial kernel, `cost` from
+`r grid_ends(radial_cost_grid)[1]` to `r grid_ends(radial_cost_grid)[2]`,
+with $\gamma = 1/`r n_features`$, `svm()`'s default.
+
+Every grid of `cost` and $\gamma$ steps by half powers of 10
+($10^{-3}, 10^{-2.5}, 10^{-2}, \ldots$).
+
+::: {.callout-note collapse="true"}
+### Code
+```{r class-study}
+#| output: false
+
+# M training samples of n applicants from the applicant pool.
+credit_samples <- map(seq_len(M), \(s) sample(nrow(credit_train), n))
+
+# Training and test error rates of one training sample's fits: one
+# matrix per method, rows train and test, a column per tuning value.
+sample_errors <- function(rows) {
+  sample_data <- credit_train[rows, ]
+
+  # Error rates of a fit's predicted classes.
+  rates <- function(pred_train, pred_test) {
+    c(train = error_rate(sample_data$Status, pred_train),
+      test = error_rate(credit_test$Status, pred_test))
+  }
+
+  # Classification trees: the full tree pruned to at most L leaves.
+  full <- rpart(Status ~ ., data = sample_data, control = full_control)
+  cp_seq <- full$cptable
+  tree <- sapply(class_leaf_grid, \(L) {
+    row <- max(which(cp_seq[, "nsplit"] + 1 <= L))
+    pruned <- prune(full, cp = cp_seq[row, "CP"])
+    rates(predict(pruned, sample_data, type = "class"),
+          predict(pruned, credit_test, type = "class"))
+  })
+
+  # Support vector fits with the given arguments.
+  svm_rates <- function(...) {
+    fit <- svm(Status ~ ., data = sample_data, ...)
+    rates(predict(fit, sample_data), predict(fit, credit_test))
+  }
+  svc_rates <- sapply(svc_cost_grid, \(cc) {
+    svm_rates(kernel = "linear", cost = cc)
+  })
+  gamma_rates <- sapply(gamma_grid, \(g) {
+    svm_rates(kernel = "radial", cost = 1, gamma = g)
+  })
+  cost_rates <- sapply(radial_cost_grid, \(cc) {
+    svm_rates(kernel = "radial", cost = cc, gamma = gamma_default)
+  })
+
+  list(tree = tree, svc = svc_rates, gamma = gamma_rates,
+       cost = cost_rates)
+}
+class_runs <- map(credit_samples, sample_errors)
+
+# Average error rates over the samples, one row per tuning value.
+average_rates <- function(method, values) {
+  mean_rates <- Reduce(`+`, map(class_runs, method)) / M
+  tibble(value = values,
+         train = mean_rates["train", ],
+         test = mean_rates["test", ])
+}
+class_curves <- list(
+  `Classification tree` = average_rates("tree", class_leaf_grid),
+  `Support vector classifier` = average_rates("svc", svc_cost_grid),
+  `SVM, gamma` = average_rates("gamma", gamma_grid),
+  `SVM, cost` = average_rates("cost", radial_cost_grid)
+)
+
+# Value with the smallest average test error rate, and the ends.
+class_best <- function(method) {
+  slice_min(class_curves[[method]], test, n = 1, with_ties = FALSE)
+}
+class_end <- function(method, which_end) {
+  cv <- class_curves[[method]]
+  if (which_end == "low") cv[1, ] else cv[nrow(cv), ]
+}
+
+# The tree and both radial sweeps are U-shaped: the smallest test error is
+# inside the grid. The training error falls from end to end.
+for (method in c("Classification tree", "SVM, gamma", "SVM, cost")) {
+  best_value <- class_best(method)$value
+  stopifnot(best_value > min(class_curves[[method]]$value),
+            best_value < max(class_curves[[method]]$value),
+            class_end(method, "high")$train <
+              class_end(method, "low")$train)
+}
+
+# The support vector classifier: the rise in test error after its
+# minimum, for the prose.
+svc_curve <- class_curves$`Support vector classifier`
+svc_rise <- tail(svc_curve$test, 1) - min(svc_curve$test)
+
+svc_low_text <- if (abs(svc_curve$test[1] - all_good_test) < 5e-4) {
+  "the error rate of classifying every applicant `good`"
+} else {
+  paste0("against ", pct(all_good_test), " for classifying every ",
+         "applicant `good`")
+}
+```
+:::
+
+::: {.callout-note collapse="true"}
+### Code
+```{r class-plot-objects}
+#| output: false
+# Error-rate axis, shared by every tab.
+rate_y <- scale_y_continuous(breaks = seq(0, 30, by = 10),
+                             minor_breaks = seq(5, 35, by = 10),
+                             limits = c(0, 35),
+                             expand = expansion(0))
+
+# Horizontal axes, one per tab.
+class_leaf_axis <- scale_x_log10(breaks = class_leaf_grid,
+                                 minor_breaks = NULL)
+power_axis <- function(lo, hi) {
+  scale_x_log10(breaks = 10^(lo:hi),
+                minor_breaks = 10^(seq(lo, hi - 1) + 0.5),
+                labels = power_label)
+}
+class_axes <- list(
+  `Classification tree` = list(class_leaf_axis,
+                               "Number of leaves L (log scale)"),
+  `Support vector classifier` = list(power_axis(-3, 2),
+                                     "cost (log scale)"),
+  `SVM, gamma` = list(power_axis(-3, 1),
+                      expression(gamma ~ "(log scale)")),
+  `SVM, cost` = list(power_axis(-2, 3), "cost (log scale)")
+)
+
+# Test error rate of classifying every test applicant good.
+null_rate <- 100 * all_good_test
+
+class_plot <- function(method) {
+  long <- class_curves[[method]] |>
+    pivot_longer(-value, names_to = "data", values_to = "rate") |>
+    mutate(data = factor(data, levels = c("test", "train"),
+                         labels = c("Test error", "Training error")))
+  ggplot(long, aes(x = value, y = 100 * rate,
+                   color = data, linetype = data, shape = data)) +
+    geom_hline(yintercept = null_rate, color = "grey40",
+               linetype = "dotted") +
+    geom_line(linewidth = 0.8) +
+    geom_point(size = 2) +
+    class_axes[[method]][[1]] +
+    rate_y +
+    scale_color_manual(values = okabe_ito[c(4, 5)]) +
+    scale_linetype_manual(values = c("solid", "dashed")) +
+    scale_shape_manual(values = c(16, 17)) +
+    labs(x = class_axes[[method]][[2]], y = "Error rate (%)",
+         color = NULL, linetype = NULL, shape = NULL,
+         title = paste(M, "training samples of", n, "applicants"),
+         caption = paste("Dotted line: classifying every test",
+                         "applicant good.")) +
+    theme(legend.position = "inside",
+          legend.position.inside = c(0.02, 0.02),
+          legend.justification = c(0, 0),
+          legend.background = element_rect(color = "grey80"))
+}
+class_plots <- map(names(class_curves), class_plot)
+class_plots <- do.call(patchwork::align_patches, class_plots)
+```
+:::
+
+::: {.panel-tabset}
+#### Classification tree
+```{r err-tree-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+class_plots[[1]]
+```
+
+#### Support vector classifier
+```{r err-svc-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+class_plots[[2]]
+```
+
+#### SVM, $\gamma$
+```{r err-gamma-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+class_plots[[3]]
+```
+
+#### SVM, `cost`
+```{r err-cost-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 4
+class_plots[[4]]
+```
+:::
+
+- **Classification tree.** The training error falls from
+`r pct(class_end("Classification tree", "low")$train)` to
+`r pct(class_end("Classification tree", "high")$train)`; the test error is
+smallest, `r pct(class_best("Classification tree")$test)`, at
+$L = `r class_best("Classification tree")$value`$ leaves, and rises to
+`r pct(class_end("Classification tree", "high")$test)` at
+`r max(class_leaf_grid)`.
+- **Support vector classifier.** A small `cost` is a large budget and a
+wide margin: at `cost` = `r grid_ends(svc_cost_grid)[1]` the test error
+is `r pct(svc_curve$test[1])`, `r svc_low_text`. The test error falls to
+`r pct(min(svc_curve$test))` and rises by only
+`r fmt(100 * svc_rise, 1)` percentage points by
+`cost` = `r grid_ends(svc_cost_grid)[2]`. A flat boundary in
+`r n_features` features has `r n_features + 1` estimates, too few to
+overfit `r n` applicants much, so only the bias side of the trade-off
+shows on these data.
+- **SVM, $\gamma$.** The test error is smallest,
+`r pct(class_best("SVM, gamma")$test)`, at
+$\gamma = `r format(class_best("SVM, gamma")$value, digits = 2)`$. At the
+largest $\gamma$ the training error is
+`r pct(class_end("SVM, gamma", "high")$train)` and the test error
+`r pct(class_end("SVM, gamma", "high")$test)`: the boundary is islands
+around the training applicants, and a test applicant far from all of them
+is classified by the sign of $\hat w_0$.
+- **SVM, `cost`.** At $\gamma = 1/`r n_features`$ the test error is
+smallest, `r pct(class_best("SVM, cost")$test)`, at `cost` =
+`r format(class_best("SVM, cost")$value, digits = 2)`, and rises to
+`r pct(class_end("SVM, cost", "high")$test)` at
+`cost` = `r grid_ends(radial_cost_grid)[2]`, where the training error is
+`r pct(class_end("SVM, cost", "high")$train)`.
+
+In every tab the training error falls as flexibility grows, so it cannot
+choose the flexibility; the test error falls and then rises wherever the
+method can overfit.
+
+### Flexibility knobs
+
+The table collects, for each supervised method of this review, the tuning
+parameters that set its flexibility and the end of each that gives high
+bias and the end that gives high variance.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r knob-table}
+#| output: false
+knobs <- tribble(
+  ~Method, ~`Tuning parameter`, ~`High bias (less flexible)`,
+  ~`High variance (more flexible)`,
+  "Decision tree", "`cp`, or the number of leaves $L$",
+  "large `cp`, few leaves", "`cp` = 0, the full tree",
+  "Random forest", "$m$, variables per split",
+  "$m = 1$", "$m = p$, bagging",
+  "Random forest", "$B$, number of trees",
+  "not a knob: more trees lower the variance only", "",
+  "Boosting", "$B$, number of trees", "few trees", "many trees",
+  "Boosting", "$\\delta$, depth", "stumps", "deep trees",
+  "Boosting", "$\\nu$, shrinkage", "small $\\nu$ (at fixed $B$)",
+  "large $\\nu$ (at fixed $B$)",
+  "Support vector classifier", "`cost` (budget $C$)",
+  "small `cost`, large $C$, wide margin",
+  "large `cost`, small $C$, narrow margin",
+  "Support vector machine", "$\\gamma$", "small $\\gamma$, smooth boundary",
+  "large $\\gamma$, islands",
+  "Support vector machine", "`cost`", "small `cost`", "large `cost`"
+)
+knob_table <- knitr::kable(knobs, align = "llll")
+```
+:::
+
+```{r knob-table-display}
+#| echo: false
+knob_table
+```
+
+The high-variance end of the support vector classifier's `cost` did not
+appear on the credit applicants: at the largest `cost` tried its test error
+was only `r fmt(100 * svc_rise, 1)` percentage points above its minimum.
+
+The earlier methods have knobs of the same kind: the number of neighbors
+in KNN (flexibility rises as the number of neighbors falls), the degree of
+a polynomial, and the $\lambda$ of ridge regression and the lasso
+(flexibility rises as $\lambda$ falls).
+
+### Choosing flexibility
+
+The curves above use the test data to show the trade-off; they choose
+nothing. In practice the flexibility is chosen from the training data
+alone: by 10-fold cross-validation for a tree (`cp`), boosting ($B$) and
+the support vector machines (`cost`, $\gamma$), and by the OOB error for a
+forest ($m$). The table compares the choices made from the training
+bookings, the one sample of $n = `r n`$ fit in the Tree ensembles section,
+with the tuning value that had the smallest test MSE in the study.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r choose}
+#| output: false
+# OOB MSE of a forest at each m, fit to the training bookings, with as
+# many trees as the study's forests.
+oob_mse <- map_dbl(m_grid, \(m) {
+  fit <- randomForest(price ~ ., data = train, mtry = m,
+                      ntree = n_tree_study)
+  tail(fit$mse, 1)
+})
+m_oob <- which.min(oob_mse)
+
+# Choices from the training bookings, and the best values in the study.
+choices <- tribble(
+  ~Method, ~`Tuning parameter`, ~`Chosen by`, ~Chosen, ~`Study's best`,
+  "Decision tree", "leaves $L$", "10-fold CV (`cp`)",
+  big(tree_leaves), big(best_of("Tree")$value),
+  "Random forest", "$m$", "OOB error",
+  big(m_oob), big(best_of("Random forest")$value),
+  "Boosting", "$B$", "10-fold CV",
+  big(B_cv), big(best_of("Boosting")$value)
+)
+choice_table <- knitr::kable(choices, align = "lllrr")
+
+# The forest's test MSE in the study at the OOB choice, against the best.
+forest_at_oob <- curves$`Random forest`$mse[m_oob]
+```
+:::
+
+```{r choice-table-display}
+#| echo: false
+choice_table
+```
+
+The study's best values are on a grid ($L$ a power of 2, $B$ on a grid of
+`r length(B_grid)` values), and a choice from one training sample carries
+that sample's noise, so the two need not agree. They are in the same
+region. For the forest, the study's test MSE at the OOB choice
+$m = `r m_oob`$ is `r fmt(forest_at_oob, 0)`, against
+`r fmt(best_of("Random forest")$mse, 0)` at its best $m$.
+
+## Classifier comparison
+
+### Tuned fits
+
+The tuning grids of the support vector fits and the size of each forest
+are defined in the callout.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r compare-grids}
+#| output: false
+# Tuning grids of the support vector fits, and the size of each forest.
+svc_costs <- 10^(-2:1)
+radial_costs <- 10^(-1:2)
+radial_gammas <- 10^(-3:0)
+class_ntree <- 500
+
+# A grid written out for the prose: "0.01, 0.1, 1 and 10".
+grid_list <- function(values, last_word = "and") {
+  labels <- power_label(values)
+  paste(paste(head(labels, -1), collapse = ", "), last_word,
+        tail(labels, 1))
+}
+```
+:::
+
+Every classifier is tuned on the `r big(nrow(credit_train))` training
+applicants and evaluated once on the `r big(nrow(credit_test))` test
+applicants:
+
+- **Logistic regression**, main effects, as a reference with no tuning
+parameter.
+- **Classification tree:** the full tree pruned at the `cp` with the
+smallest 10-fold CV error.
+- **Random forest:** $m$ from 1 to `r p_credit` by the OOB error,
+`r class_ntree` trees each.
+- **Support vector classifier:** `cost` = `r grid_list(svc_costs)` by
+10-fold CV with `tune()`.
+- **Support vector machine:** `cost` = `r grid_list(radial_costs, "or")`
+with $\gamma$ = `r grid_list(radial_gammas, "or")`, all
+`r length(radial_costs) * length(radial_gammas)` pairs, by 10-fold CV with
+`tune()`.
+
+Logistic regression and the forests, each timed:
+
+```{r compare-fits}
+# Logistic regression with main effects.
+logistic_time <- system.time({
+  logistic <- glm(Status ~ ., family = binomial, data = credit_train)
+})
+
+# Random forests at every m, and the OOB error rate (%) of each.
+forest_time <- system.time({
+  class_forests <- map(seq_len(p_credit), \(m) {
+    randomForest(Status ~ ., data = credit_train, mtry = m,
+                 ntree = class_ntree)
+  })
+})
+oob <- map_dbl(class_forests, \(fit) tail(fit$err.rate[, "OOB"], 1))
+round(100 * oob, 1)
+```
+
+The support vector machine's grid search, timed:
+
+```{r compare-radial}
+# 10-fold CV over every pair of cost and gamma.
+radial_time <- system.time({
+  cv_radial <- tune(svm, Status ~ ., data = credit_train,
+                    kernel = "radial",
+                    ranges = list(cost = radial_costs,
+                                  gamma = radial_gammas))
+})
+cv_radial$best.parameters
+```
+
+::: {.callout-note collapse="true"}
+### Code
+```{r compare}
+#| output: false
+# Seconds a computation takes, with its value.
+timed <- function(expr) {
+  start <- proc.time()[["elapsed"]]
+  value <- expr
+  list(value = value, seconds = proc.time()[["elapsed"]] - start)
+}
+
+# Classification tree pruned at the cp with the smallest CV error;
+# rpart()'s xerror is relative to the root node's error rate.
+class_tree <- timed({
+  full <- rpart(Status ~ ., data = credit_train, control = full_control)
+  best_row <- which.min(full$cptable[, "xerror"])
+  list(tree = prune(full, cp = full$cptable[best_row, "CP"]),
+       cv = full$cptable[best_row, "xerror"] *
+         full$frame$dev[1] / nrow(credit_train))
+})
+class_tree_leaves <- sum(class_tree$value$tree$frame$var == "<leaf>")
+
+# The forest with the smallest OOB error.
+m_class <- which.min(oob)
+class_forest <- class_forests[[m_class]]
+
+# Support vector classifier: cost by 10-fold CV.
+class_svc <- timed(tune(svm, Status ~ ., data = credit_train,
+                        kernel = "linear",
+                        ranges = list(cost = svc_costs)))
+
+# Predicted classes of the test applicants; logistic regression predicts
+# bad when its estimated probability of bad is above 0.5.
+logistic_prob <- predict(logistic, credit_test, type = "response")
+test_preds <- list(
+  all_good = rep("good", nrow(credit_test)),
+  logistic = if_else(logistic_prob > 0.5, "bad", "good"),
+  tree = predict(class_tree$value$tree, credit_test, type = "class"),
+  forest = predict(class_forest, credit_test),
+  svc = predict(class_svc$value$best.model, credit_test),
+  radial = predict(cv_radial$best.model, credit_test)
+)
+test_preds <- map(test_preds, as.character)
+
+# Whether each prediction is wrong, and the test error rates.
+wrong <- map(test_preds, \(pred) {
+  as.numeric(pred != as.character(credit_test$Status))
+})
+test_errors <- map_dbl(wrong, mean)
+
+# CV or OOB error estimates, chosen values and seconds.
+cv_errors <- c(all_good = NA,
+               logistic = NA,
+               tree = class_tree$value$cv,
+               forest = min(oob),
+               svc = min(class_svc$value$performances$error),
+               radial = min(cv_radial$performances$error))
+radial_best <- cv_radial$best.parameters
+chosen <- c(all_good = "&ndash;",
+            logistic = "&ndash;",
+            tree = paste(class_tree_leaves, "leaves"),
+            forest = paste0("$m = ", m_class, "$"),
+            svc = paste("`cost` =", class_svc$value$best.parameters$cost),
+            radial = paste0("`cost` = ", radial_best$cost,
+                            ", $\\gamma = ", radial_best$gamma, "$"))
+seconds <- c(all_good = NA,
+             logistic = logistic_time[["elapsed"]],
+             tree = class_tree$seconds,
+             forest = forest_time[["elapsed"]],
+             svc = class_svc$seconds,
+             radial = radial_time[["elapsed"]])
+method_names <- c(all_good = "Every applicant good",
+                  logistic = "Logistic regression",
+                  tree = "Classification tree",
+                  forest = "Random forest",
+                  svc = "Support vector classifier",
+                  radial = "Support vector machine")
+
+# The table: an en dash where a fit has no estimate or no time.
+dash_or <- function(x, digits) {
+  if_else(is.na(x), "&ndash;", fmt(x, digits))
+}
+comparison <- tibble(Method = method_names,
+                     Chosen = chosen,
+                     `CV/OOB error (%)` = dash_or(100 * cv_errors, 1),
+                     `Test error (%)` = fmt(100 * test_errors, 1),
+                     `Time (s)` = dash_or(seconds, 1))
+comparison_table <- knitr::kable(comparison, align = "llrrr")
+
+# Figure: test error with two standard errors either side, and the CV or
+# OOB estimate, one row per classifier, sorted by test error.
+compare_points <- tibble(key = names(test_errors),
+                         method = method_names[names(test_errors)],
+                         test = 100 * test_errors,
+                         cv = 100 * cv_errors) |>
+  filter(key != "all_good") |>
+  mutate(se = 100 * sqrt(test_errors[key] * (1 - test_errors[key]) /
+                           nrow(credit_test)),
+         method = fct_reorder(method, -test))
+compare_long <- compare_points |>
+  pivot_longer(c(test, cv), names_to = "estimate", values_to = "rate") |>
+  mutate(estimate = factor(estimate, levels = c("test", "cv"),
+                           labels = c("Test error", "CV/OOB error"))) |>
+  filter(!is.na(rate))
+compare_plot <- ggplot(compare_long, aes(y = method)) +
+  geom_vline(xintercept = 100 * all_good_test, color = "grey40",
+             linetype = "dotted") +
+  geom_errorbar(data = compare_points,
+                aes(xmin = test - 2 * se, xmax = test + 2 * se),
+                width = 0.25, color = okabe_ito[4], orientation = "y") +
+  geom_point(aes(x = rate, color = estimate, shape = estimate),
+             size = 2.6) +
+  scale_color_manual(values = okabe_ito[c(4, 5)]) +
+  scale_shape_manual(values = c(16, 2)) +
+  scale_x_continuous(breaks = seq(15, 30, by = 5),
+                     minor_breaks = seq(12.5, 27.5, by = 5),
+                     limits = c(12.5, 30)) +
+  labs(x = "Error rate (%)", y = NULL, color = NULL, shape = NULL,
+       title = paste(big(nrow(credit_test)), "test applicants"),
+       caption = paste("Bars: test error rate plus or minus two",
+                       "standard errors; dotted line: every",
+                       "applicant good.")) +
+  theme(legend.position = "bottom")
+
+# The tree has the largest test error of the fits; its gap to the best of
+# the others.
+fits <- test_errors[names(test_errors) != "all_good"]
+stopifnot(names(which.max(fits)) == "tree")
+others <- fits[names(fits) != "tree"]
+tree_gap <- test_errors[["tree"]] - min(others)
+
+# Best and next-best test error, and the paired standard error of their
+# difference on the same test applicants.
+ranked <- names(sort(fits))
+best_key <- ranked[1]
+next_key <- ranked[2]
+paired_diff <- wrong[[next_key]] - wrong[[best_key]]
+paired_se <- sd(paired_diff) / sqrt(length(paired_diff))
+rest_others <- others[names(others) != best_key]
+
+# Gaps between each CV or OOB estimate and its test error, and the
+# fastest and slowest fits.
+estimate_gaps <- (cv_errors - test_errors)[!is.na(cv_errors)]
+stopifnot(names(which.max(seconds)) == "radial",
+          seconds[["logistic"]] < 1)
+gap_text <- if (all(estimate_gaps > 0)) {
+  paste0("Every CV or OOB estimate is above its test error rate, by ",
+         fmt(100 * min(estimate_gaps), 1), " to ",
+         fmt(100 * max(estimate_gaps), 1), " percentage points: each CV ",
+         "fit uses nine tenths of the training applicants, and one sample ",
+         "of test applicants, shared by every classifier, can be easier ",
+         "for all of them at once.")
+} else {
+  paste0("The CV and OOB estimates differ from the test error rates by ",
+         "up to ", fmt(100 * max(abs(estimate_gaps)), 1),
+         " percentage points.")
+}
+
+# Best by the CV or OOB estimate among the tuned methods other than the
+# tree, and the spread of their estimates.
+tuned_cv <- cv_errors[c("forest", "svc", "radial")]
+best_cv_key <- names(which.min(tuned_cv))
+cv_spread <- diff(range(tuned_cv))
+
+# The CV estimates order the methods differently from the test errors.
+stopifnot(best_cv_key != best_key)
+
+# How often the support vector machine classifies a test applicant as the
+# support vector classifier does.
+radial_svc_agree <- mean(test_preds$radial == test_preds$svc)
+
+# Gaps of the two flat boundaries behind the best test error, and how the
+# support vector classifier stands among the CV estimates.
+stopifnot(!best_key %in% c("logistic", "svc"))
+flat_gap <- test_errors[c("logistic", "svc")] - test_errors[[best_key]]
+flat_cv_text <- if (best_cv_key == "svc") {
+  "the support vector classifier has the smallest error"
+} else {
+  paste0("the support vector classifier is ",
+         fmt(100 * (cv_errors[["svc"]] - min(tuned_cv)), 1),
+         " percentage points above the smallest")
+}
+
+# The CV error of svm()'s defaults, cost = 1 and gamma = 1 / 23, which are
+# not on the grid, and the standard error of the chosen pair's CV error
+# over the 10 folds.
+default_cv <- tune(svm, Status ~ ., data = credit_train,
+                   kernel = "radial",
+                   ranges = list(cost = 1, gamma = gamma_default))
+default_cv_error <- default_cv$performances$error
+chosen_row <- cv_radial$performances |>
+  filter(cost == radial_best$cost, gamma == radial_best$gamma)
+chosen_fold_se <- chosen_row$dispersion / sqrt(10)
+stopifnot(default_cv_error > chosen_row$error)
+
+# The support vector classifier's CV errors over its grid: the chosen cost
+# is the largest, and the errors from the second value on are a plateau.
+svc_cv <- class_svc$value$performances
+stopifnot(which.min(svc_cv$error) == nrow(svc_cv),
+          diff(range(svc_cv$error[-1])) < 0.005)
+
+# The tuned and the default support vector machine on the test applicants.
+default_gap <- test_errors[["radial"]] - radial_test
+default_test_text <- if (abs(default_gap) < 5e-4) {
+  "the two have the same error rate"
+} else if (default_gap > 0) {
+  paste0("the defaults happen to do better, by ",
+         fmt(100 * default_gap, 1), " percentage points")
+} else {
+  paste0("the tuned pair does better, by ",
+         fmt(-100 * default_gap, 1), " percentage points")
+}
+```
+:::
+
+### Test error rates
+
+The figure plots each classifier's test error rate, with two standard
+errors on either side, and its CV or OOB estimate; the table adds the
+tuning values chosen and the seconds each fit took, tuning included.
+
+```{r compare-figure}
+#| echo: false
+#| fig-width: 7
+#| fig-height: 3.4
+compare_plot
+```
+
+```{r compare-table-display}
+#| echo: false
+comparison_table
+```
+
+`r method_names[[best_key]]` has the smallest test error rate,
+`r pct(test_errors[[best_key]])`. The other classifiers except the tree
+range from `r pct(min(rest_others))` to `r pct(max(rest_others))`; the
+tree has `r pct(test_errors[["tree"]])`, `r fmt(100 * tree_gap, 1)`
+percentage points above the best, and classifying every applicant `good`
+has `r pct(all_good_test)`. Every classifier is scored on the same test
+applicants, so two of them are compared through the difference of their
+errors on each applicant: the best and the next,
+`r tolower(method_names[[next_key]])`, differ by
+`r fmt(100 * (test_errors[[next_key]] - test_errors[[best_key]]), 1)`
+percentage points, with a paired standard error of
+`r fmt(100 * paired_se, 1)`. Differences of a point or two are comparable
+to the noise of the `r big(nrow(credit_test))` test applicants.
+
+The CV and OOB estimates, available before the test applicants are used,
+order the methods differently: the
+`r tolower(method_names[[best_cv_key]])` has the smallest,
+`r pct(min(tuned_cv))`, and the random forest and the two support vector
+fits are within `r fmt(100 * cv_spread, 1)` percentage points of one
+another. `r gap_text`
+
+The support vector machine's grid search took
+`r fmt(radial_time[["elapsed"]], 0)` seconds, the longest of the fits, and
+logistic regression `r fmt(seconds[["logistic"]], 2)` seconds.
+
+The tuned support vector machine, `cost` = `r radial_best$cost` and
+$\gamma = `r radial_best$gamma`$, has test error
+`r pct(test_errors[["radial"]])`; with `svm()`'s defaults,
+`cost` = `r svm_radial$cost` and $\gamma = 1/`r n_features`$, it had
+`r pct(radial_test)` in the Radial kernel subsection. The default
+$\gamma$ is not on the tuning grid. Its 10-fold CV error,
+`r pct(default_cv_error)`, is
+`r fmt(100 * (default_cv_error - chosen_row$error), 1)` percentage points
+above the chosen pair's `r pct(chosen_row$error)`. The two `tune()` calls
+use different folds, so this is not a paired comparison; by a
+one-standard-error heuristic, the gap is about
+`r fmt((default_cv_error - chosen_row$error) / chosen_fold_se, 1)` times
+the standard error of the chosen pair's CV error over the 10 folds,
+`r fmt(100 * chosen_fold_se, 1)` points, too small for cross-validation to
+separate the two. On the test applicants `r default_test_text`.
+
+The support vector classifier's chosen `cost`,
+`r power_label(svc_cv$cost[which.min(svc_cv$error)])`, is the upper end of
+its grid. Its CV error is `r pct(svc_cv$error[1])` at
+`cost` = `r power_label(svc_cv$cost[1])` and between
+`r pct(min(svc_cv$error[-1]))` and `r pct(max(svc_cv$error[-1]))` from
+`cost` = `r power_label(svc_cv$cost[2])` on, so the choice is a tie-break
+on a plateau. The classification study's curve for the support vector
+classifier is flat at large `cost` too, so a wider grid would not be
+expected to change the fit much.
+
+### Method choice
+
+On these applicants the flexible methods gain little over a flat
+boundary. On the test applicants, logistic regression and the support
+vector classifier are `r fmt(100 * flat_gap[["logistic"]], 1)` and
+`r fmt(100 * flat_gap[["svc"]], 1)` percentage points behind the best,
+the support vector machine classifies `r pct(radial_svc_agree)` of the
+test applicants as the support vector classifier does, and by the CV
+estimates `r flat_cv_text`. The classes overlap heavily, so extra
+flexibility mostly adds variance, as the classification curves showed. The
+single tree is worst; its variance is what the forest reduces. When to
+prefer which:
+
+- **Logistic regression or the support vector classifier** when the
+boundary is close to linear in the features or the training data are few;
+logistic regression also gives a probability and interpretable estimates.
+- **A random forest** as a strong default with one tuning parameter whose
+OOB error comes free with the fit; it does not overfit as trees are added.
+- **A support vector machine** for curved boundaries in a moderate number of
+standardized features and a moderate number of observations: its fitting
+time grows quickly with $n$, and it gives a class, not a probability.
+- **A single tree** when a few readable rules matter more than accuracy.
+
+## Clustering
+
+### Old Faithful eruptions
+
+**Question.** The [K-means](../12-unsupervised/10-k-means-clustering.qmd)
+lecture asked whether Old Faithful's eruptions come in distinct kinds. Do
+K-means and hierarchical clustering, applied to the same eruptions, find
+the same kinds?
+
+**Data.** `datasets::faithful`: `r nrow(faithful)` eruptions, each with
+its duration (`eruptions`) and the waiting time to the next eruption
+(`waiting`), both in minutes. There is no response: no training and test
+data and no test error. The features are the standardized durations and
+waiting times, $x_{ij} = \left(v_{ij} - \bar v_j\right)/s_j$, with $v_{ij}$
+the recorded value; $K$ is the number of clusters.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r eruption-plots}
+#| output: false
+# Standard deviations of the two explanatory variables.
+sds <- apply(faithful, 2, sd)
+
+# Axes in minutes, one standard deviation of each drawn the same length.
+eruption_frame <- function() {
+  list(scale_x_continuous(breaks = seq(2, 5, by = 1),
+                          minor_breaks = seq(1.5, 5.5, by = 1)),
+       scale_y_continuous(breaks = seq(40, 100, by = 10),
+                          minor_breaks = seq(45, 95, by = 10)),
+       coord_fixed(ratio = sds[["eruptions"]] / sds[["waiting"]],
+                   xlim = c(1.4, 5.4), ylim = c(40, 98)),
+       labs(x = "Duration (minutes)", y = "Waiting time (minutes)"))
+}
+eruption_plot <- ggplot(faithful, aes(x = eruptions, y = waiting)) +
+  geom_point(alpha = 0.6) +
+  eruption_frame() +
+  labs(title = paste(nrow(faithful), "eruptions"))
+```
+:::
+
+```{r eruptions-figure}
+#| echo: false
+#| fig-width: 5
+#| fig-height: 4.2
+eruption_plot
+```
+
+Two groups are visible: short eruptions followed by short waits, and long
+eruptions followed by long waits, with few eruptions between.
+
+### K-means
+
+- **Problem.** Partition the observations into $K$ clusters to minimize
+the within-cluster sum of squares, $\text{WSS} = \sum_k\sum_{i \in
+C_k}\|x_i - \bar x_{C_k}\|^2$, half the total within-cluster variation,
+where $C_k$ is the set of observations in cluster $k$ (not the budget $C$
+of the support vector classifier) and $\bar x_{C_k}$ their mean.
+- **Algorithm.** From $K$ random observations as centroids, alternate
+assigning each observation to its nearest centroid and moving each
+centroid to its cluster's mean; neither step raises WSS, so it stops at a
+local optimum. The remedy is many random starts (`nstart`), keeping the
+clustering with the smallest WSS.
+- **Choices.** $K$ is fixed in advance; WSS falls with every added
+cluster, so it cannot choose $K$ (the elbow is a judgment). Features are
+standardized unless their spreads are comparable.
+
+```{r kmeans-fit}
+# Standardized features; K-means with K = 2 and 20 random starts.
+features <- scale(faithful)
+n_starts <- 20
+km_2 <- kmeans(features, centers = 2, nstart = n_starts)
+km_2$size
+```
+
+### Hierarchical clustering
+
+- **Algorithm.** Start with every observation in its own cluster and fuse,
+$n - 1$ times, the two clusters with the smallest linkage; the
+**dendrogram** records each fusion at its height.
+- **Linkage.** The dissimilarity between clusters: **complete** (largest
+pairwise distance), **average**, **single** (smallest, which chains) or
+**centroid** (which can invert).
+- **Choices.** No $K$ in advance: a horizontal cut gives a clustering for
+any $K$, and the clusterings for different $K$ are nested. The result
+depends on the dissimilarity, the scaling and the linkage.
+
+```{r hclust-fit}
+# Complete linkage on Euclidean distances; cut into K = 2 clusters.
+hc_complete <- hclust(dist(features), method = "complete")
+table(cutree(hc_complete, k = 2))
+```
+
+The dendrogram of the complete-linkage tree, cut into 2 clusters:
+
+::: {.callout-note collapse="true"}
+### Code
+```{r dendrogram}
+#| output: false
+# Cluster colors and shapes, numbered by increasing mean duration.
+cluster_colors <- c("#E69F00", "#0072B2", "#009E73")
+cluster_shapes <- c(16, 17, 15)
+
+# Renumber clusters in order of increasing mean duration.
+by_duration <- function(cluster) {
+  means <- tapply(faithful$eruptions, cluster, mean)
+  match(cluster, as.integer(names(sort(means))))
+}
+
+# Segments of an hclust tree for ggplot, each colored by the cluster of
+# a cut into k clusters when all its leaves are in one cluster.
+dendrogram_segments <- function(hc, k) {
+  n_leaves <- length(hc$order)
+  leaf_x <- match(seq_len(n_leaves), hc$order)
+  cluster <- by_duration(cutree(hc, k = k))
+  node_x <- numeric(n_leaves - 1)
+  members <- vector("list", n_leaves - 1)
+
+  # Position, height and members of a child of a fusion.
+  child <- function(id) {
+    if (id < 0) {
+      list(x = leaf_x[-id], y = 0, members = -id)
+    } else {
+      list(x = node_x[id], y = hc$height[id], members = members[[id]])
+    }
+  }
+
+  # Cluster of a set of leaves, or NA if they span several.
+  common <- function(ids) {
+    found <- unique(cluster[ids])
+    if (length(found) == 1) found else NA
+  }
+
+  # Two vertical segments and one horizontal bar per fusion, in order.
+  pieces <- vector("list", n_leaves - 1)
+  for (s in seq_len(n_leaves - 1)) {
+    a <- child(hc$merge[s, 1])
+    b <- child(hc$merge[s, 2])
+    members[[s]] <- c(a$members, b$members)
+    node_x[s] <- (a$x + b$x) / 2
+    pieces[[s]] <- tibble(x = c(a$x, b$x, a$x),
+                          xend = c(a$x, b$x, b$x),
+                          y = c(a$y, b$y, hc$height[s]),
+                          yend = rep(hc$height[s], 3),
+                          cluster = c(common(a$members),
+                                      common(b$members),
+                                      common(members[[s]])))
+  }
+  bind_rows(pieces)
+}
+
+# Cut heights between the fusions that leave k and k - 1 clusters.
+cut_height <- function(hc, k) {
+  sorted <- sort(hc$height, decreasing = TRUE)
+  (sorted[k - 1] + sorted[k]) / 2
+}
+
+segments <- dendrogram_segments(hc_complete, k = 2)
+dendrogram_plot <- ggplot(segments,
+                          aes(x = x, xend = xend, y = y, yend = yend)) +
+  geom_segment(data = filter(segments, is.na(cluster)), color = "grey30") +
+  geom_segment(data = filter(segments, !is.na(cluster)),
+               aes(color = factor(cluster), linetype = factor(cluster))) +
+  geom_hline(yintercept = cut_height(hc_complete, 2), linetype = "dashed",
+             color = "grey30") +
+  scale_color_manual(values = cluster_colors) +
+  scale_linetype_manual(values = c("solid", "dashed")) +
+  scale_x_continuous(breaks = NULL, expand = expansion(add = 2)) +
+  scale_y_continuous(breaks = seq(0, 5, by = 1),
+                     minor_breaks = seq(0.5, 4.5, by = 1),
+                     limits = c(0, 5),
+                     expand = expansion(0)) +
+  labs(x = paste(nrow(faithful), "eruptions (leaves)"), y = "Height",
+       color = "Cluster", linetype = "Cluster",
+       title = "Complete linkage, standardized features",
+       caption = "Dashed line: the cut into 2 clusters.") +
+  theme(legend.position = "inside",
+        legend.position.inside = c(0.99, 0.70),
+        legend.justification = c(1, 1))
+
+# The two tallest fusions, for the prose.
+top_heights <- sort(hc_complete$height, decreasing = TRUE)[1:3]
+```
+:::
+
+```{r dendrogram-figure}
+#| echo: false
+#| fig-width: 8
+#| fig-height: 4
+dendrogram_plot
+```
+
+The last fusion, at height `r fmt(top_heights[1])`, joins two clusters,
+each formed by fusions at heights of at most `r fmt(top_heights[2])`; the
+long vertical branches between those heights are why a cut there, into 2
+clusters, is the natural one. Below it the fusions come at heights close
+together.
+
+### Partitions
+
+Each tab shows the clusters of one method at $K = 2$ and $K = 3$: K-means
+(`r n_starts` random starts) and hierarchical clustering with complete,
+average and
+single linkage, each on the standardized features and each cut to the
+same $K$. Clusters are numbered in order of increasing mean duration.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r partitions}
+#| output: false
+# Clusterings at K = 2 and 3 of each method, renumbered by duration.
+linkages <- c(complete = "complete", average = "average",
+              single = "single")
+hc_fits <- map(linkages, \(link) hclust(dist(features), method = link))
+km_3 <- kmeans(features, centers = 3, nstart = n_starts)
+clusterings <- list(
+  `K-means` = list(`2` = km_2$cluster, `3` = km_3$cluster),
+  `Complete linkage` = list(`2` = cutree(hc_fits$complete, 2),
+                            `3` = cutree(hc_fits$complete, 3)),
+  `Average linkage` = list(`2` = cutree(hc_fits$average, 2),
+                           `3` = cutree(hc_fits$average, 3)),
+  `Single linkage` = list(`2` = cutree(hc_fits$single, 2),
+                          `3` = cutree(hc_fits$single, 3))
+) |>
+  map(\(by_k) map(by_k, by_duration))
+
+# One plot per method, a facet per K.
+partition_plot <- function(method) {
+  points <- map(c("2", "3"), \(k) {
+    mutate(faithful,
+           cluster = factor(clusterings[[method]][[k]]),
+           K = paste("K =", k))
+  }) |>
+    bind_rows()
+  ggplot(points, aes(x = eruptions, y = waiting,
+                     color = cluster, shape = cluster)) +
+    geom_point(size = 1.4) +
+    facet_wrap(~ K) +
+    eruption_frame() +
+    scale_color_manual(values = cluster_colors) +
+    scale_shape_manual(values = cluster_shapes) +
+    labs(color = "Cluster", shape = "Cluster",
+         title = paste(nrow(faithful), "eruptions")) +
+    theme(legend.position = "right")
+}
+partition_plots <- map(names(clusterings), partition_plot)
+partition_plots <- do.call(patchwork::align_patches, partition_plots)
+
+# Cluster sizes at K = 3, for the prose. K-means keeps the short
+# eruptions together (its cluster 1 at K = 3 is within a few eruptions of
+# cluster 1 at K = 2) and splits the long ones; single linkage separates
+# one eruption.
+sizes_2 <- map(clusterings, \(by_k) as.vector(table(by_k[["2"]])))
+sizes_3 <- map(clusterings, \(by_k) as.vector(table(by_k[["3"]])))
+stopifnot(abs(sizes_3[["K-means"]][1] - sizes_2[["K-means"]][1]) <= 3,
+          min(sizes_3[["Single linkage"]]) == 1)
+```
+:::
+
+::: {.panel-tabset}
+#### K-means
+```{r partition-kmeans-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+partition_plots[[1]]
+```
+
+#### Complete linkage
+```{r partition-complete-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+partition_plots[[2]]
+```
+
+#### Average linkage
+```{r partition-average-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+partition_plots[[3]]
+```
+
+#### Single linkage
+```{r partition-single-figure}
+#| echo: false
+#| fig-width: 6.5
+#| fig-height: 4
+partition_plots[[4]]
+```
+:::
+
+At $K = 2$ every method finds the short and the long eruptions. At
+$K = 3$ they differ, because the data hold no third group to find. K-means
+splits the long eruptions into two clusters, of
+`r and_list(sizes_3[["K-means"]][2:3])` eruptions. Complete and average
+linkage,
+whose 3 clusters must nest inside their 2, split one of their 2 clusters,
+with sizes `r and_list(sizes_3[["Complete linkage"]])` and
+`r and_list(sizes_3[["Average linkage"]])`. Single linkage separates
+`r min(sizes_3[["Single linkage"]])` eruption from the rest of its
+cluster: it fuses the closest pair at each step, so an eruption a little
+apart from its neighbors is the last to join.
+
+### Cluster count
+
+::: {.callout-note collapse="true"}
+### Code
+```{r number-plots}
+#| output: false
+# WSS of K-means, n_starts random starts, for K = 1 to 8.
+k_values <- 1:8
+km_wss <- map_dbl(k_values, \(k) {
+  kmeans(features, centers = k, nstart = n_starts)$tot.withinss
+})
+
+# Height of the fusion that leaves K clusters, K = 1 to 8.
+fusion_heights <- sort(hc_complete$height, decreasing = TRUE)[k_values]
+
+k_axis_clusters <- scale_x_continuous(breaks = seq(2, 8, by = 2),
+                                      minor_breaks = seq(1, 7, by = 2))
+wss_plot <- tibble(K = k_values, wss = km_wss) |>
+  ggplot(aes(x = K, y = wss)) +
+  geom_line() +
+  geom_point(size = 2) +
+  k_axis_clusters +
+  scale_y_continuous(breaks = seq(0, 600, by = 200),
+                     minor_breaks = seq(100, 500, by = 200),
+                     limits = c(0, 600)) +
+  labs(x = "Number of clusters K", y = "WSS",
+       title = "K-means, standardized features")
+height_plot <- tibble(K = k_values, height = fusion_heights) |>
+  ggplot(aes(x = K, y = height)) +
+  geom_line() +
+  geom_point(size = 2) +
+  k_axis_clusters +
+  scale_y_continuous(breaks = seq(0, 5, by = 1),
+                     minor_breaks = seq(0.5, 4.5, by = 1),
+                     limits = c(0, 5)) +
+  labs(x = "Number of clusters K",
+       y = "Height of the fusion leaving K",
+       title = "Complete linkage, standardized features")
+
+# The drop in WSS from each K to the next: largest from 1 to 2, and
+# smaller at each step after. The largest gap in fusion heights is
+# between K = 1 and K = 2.
+wss_drop <- -diff(km_wss)
+height_gap <- -diff(fusion_heights)
+stopifnot(!is.unsorted(rev(wss_drop)),
+          which.max(height_gap) == 1)
+```
+:::
+
+The tabs show the evidence each method gives about $K$: the WSS of K-means
+for $K = `r min(k_values)`, \ldots, `r max(k_values)`$, and the height of
+the fusion that leaves $K$
+clusters in the complete-linkage tree.
+
+::: {.panel-tabset}
+#### K-means
+```{r wss-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 3.8
+wss_plot
+```
+
+#### Complete linkage
+```{r height-figure}
+#| echo: false
+#| fig-width: 6
+#| fig-height: 3.8
+height_plot
+```
+:::
+
+The WSS falls by `r fmt(wss_drop[1], 0)` from $K = 1$ to $K = 2$ and by
+`r fmt(wss_drop[2], 0)` from 2 to 3, then by less at each step: an elbow
+at $K = 2$. The fusion heights fall from `r fmt(fusion_heights[1])` to
+`r fmt(fusion_heights[2])` between $K = 1$ and $K = 2$, the largest gap.
+Both point to 2 clusters, and both are judgments: neither criterion has a
+minimum to choose.
+
+### Agreement
+
+The table compares each clustering with K-means at the same $K$: the
+number of eruptions placed alike, after matching the cluster numbers in
+the way that places the most eruptions alike, and the WSS of each
+clustering on the standardized features. The last row is complete
+linkage on the recorded minutes, not standardized.
+
+::: {.callout-note collapse="true"}
+### Code
+```{r agreement}
+#| output: false
+# Every ordering of 1, ..., k, one per row.
+permutations <- function(k) {
+  if (k == 1) {
+    return(matrix(1))
+  }
+  smaller <- permutations(k - 1)
+  rows <- map(seq_len(k), \(first) {
+    rest <- setdiff(seq_len(k), first)
+    cbind(first, matrix(rest[smaller], ncol = k - 1))
+  })
+  do.call(rbind, rows)
+}
+
+# Most observations placed alike by two clusterings into k clusters.
+agreement <- function(a, b, k) {
+  orders <- permutations(k)
+  max(apply(orders, 1, \(order) sum(order[a] == b)))
+}
+
+# WSS of a clustering on the standardized features.
+wss_of <- function(cluster) {
+  centered <- map(unique(cluster), \(k) {
+    rows <- features[cluster == k, , drop = FALSE]
+    sweep(rows, 2, colMeans(rows))
+  })
+  sum(map_dbl(centered, \(rows) sum(rows^2)))
+}
+
+# Complete linkage on the recorded minutes.
+hc_raw <- hclust(dist(faithful), method = "complete")
+raw_clusters <- list(`2` = by_duration(cutree(hc_raw, 2)),
+                     `3` = by_duration(cutree(hc_raw, 3)))
+all_clusterings <- c(clusterings,
+                     list(`Complete linkage, minutes` = raw_clusters))
+
+agreement_rows <- imap(all_clusterings, \(by_k, method) {
+  tibble(Method = method,
+         alike_2 = agreement(by_k[["2"]], clusterings$`K-means`[["2"]], 2),
+         alike_3 = agreement(by_k[["3"]], clusterings$`K-means`[["3"]], 3),
+         wss_2 = wss_of(by_k[["2"]]),
+         wss_3 = wss_of(by_k[["3"]]))
+}) |>
+  bind_rows()
+agreement_table <- agreement_rows |>
+  mutate(across(starts_with("wss"), \(x) fmt(x, 1))) |>
+  knitr::kable(col.names = c("Method", "Alike, K = 2", "Alike, K = 3",
+                             "WSS, K = 2", "WSS, K = 3"),
+               align = "lrrrr")
+
+# K-means has the smallest WSS at each K, the standardized hierarchical
+# clusterings agree with it on all but a few eruptions at K = 2, and
+# agreement is lower at K = 3, as the prose says.
+stopifnot(agreement_rows$wss_2[1] <= min(agreement_rows$wss_2) + 1e-9,
+          agreement_rows$wss_3[1] <= min(agreement_rows$wss_3) + 1e-9,
+          all(agreement_rows$alike_2[2:4] >= nrow(faithful) - 3),
+          all(agreement_rows$alike_3[2:4] < agreement_rows$alike_2[2:4]))
+raw_row <- filter(agreement_rows, Method == "Complete linkage, minutes")
+```
+:::
+
+```{r agreement-table-display}
+#| echo: false
+agreement_table
+```
+
+At $K = 2$ the hierarchical clusterings on standardized features place
+all but at most `r nrow(faithful) - min(agreement_rows$alike_2[2:4])` of
+the `r nrow(faithful)` eruptions as K-means does. At $K = 3$ the agreement
+falls, and K-means has the smallest WSS, as expected: it seeks the
+minimum WSS for the given $K$, here from `r n_starts` random starts, while
+a cut tree is built one greedy fusion at a time and must nest. Without
+standardization, complete linkage places
+`r nrow(faithful) - raw_row$alike_2` eruptions differently from K-means
+even at $K = 2$: in minutes, the waiting time's larger spread dominates
+the distances.
+
+## Conclusion
+
+The tree ensembles combine many trees in two opposite ways. A random
+forest grows nearly full trees, each with low bias and high variance, on
+bootstrap samples, restricts each split to $m$ randomly chosen variables
+to decorrelate them, and averages them, which reduces variance; its $m$ is
+chosen by the out-of-bag error, and more trees never overfit. Boosting adds
+small trees, each with high bias, fit one after another to the residuals,
+which reduces bias; its number of trees must be chosen by cross-validation,
+with the shrinkage and depth fixed in advance, because too many trees
+overfit.
+
+The support vector classifier fits a flat boundary with a soft margin
+whose width is set by `cost`, a penalty that works opposite to the budget
+$C$; the support vector machine replaces its inner products with a kernel,
+and the radial kernel's $\gamma$ sets how local each support vector's
+influence is. Both standardize the features and give a class, not a
+probability.
+
+At a fixed test point the expected squared prediction error is the
+variance of the prediction over training samples, plus its squared bias,
+plus the irreducible error. A repeated-sample study estimates the
+variance directly and the squared bias only together with the irreducible
+error, since the true mean response is unknown; the smallest value of that
+sum over many fits is an estimated upper bound for the irreducible error.
+Every tuning
+parameter that adds flexibility (more leaves, a larger $m$, more or deeper
+boosted trees, a larger `cost`, a larger $\gamma$) raises the variance and
+mostly lowers the bias, so the test error falls and then rises while the
+training error falls. The number of trees in a forest is the
+exception: it lowers the variance and leaves the bias alone. For a class
+the error rate has no additive decomposition of that form, but the same
+U-shaped test error appears. The flexibility is chosen by cross-validation
+or the out-of-bag error, never by the test data, and on a problem whose
+classes overlap heavily the flexible methods may do no better than a flat
+boundary.
+
+K-means finds one partition for a $K$ chosen in advance, as a local
+optimum of the within-cluster sum of squares, and needs many random
+starts. Hierarchical clustering builds one nested tree from which every
+$K$ is read, and its clusters depend on the linkage. Neither has a
+response or a test error, both depend on the scaling of the features, and
+neither chooses $K$ by itself.
+
+For the final, the review's comparisons are the questions to be able to
+answer about any of these methods: what it fits, which tuning parameters
+set its flexibility and which way each moves the bias and the variance,
+how those parameters are chosen without the test data, and, for
+clustering, what the result depends on.

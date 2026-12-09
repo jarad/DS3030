@@ -105,7 +105,7 @@ At a fixed value $x_0$ of the explanatory variables, the expected squared
 prediction error decomposes as
 
 $$E\left[\left(Y_0-\hat{f}(x_0)\right)^2\right]
-= Var\left[\hat{f}(x_0)\right] + \left(Bias\left[\hat{f}(x_0)\right]\right)^2 + Var[\epsilon]$$
+= Var\left[\hat{f}(x_0)\right] + \left\{Bias\left[\hat{f}(x_0)\right]\right\}^2 + Var[\epsilon]$$
 where
 
 - $Y_0 = f(x_0) + \epsilon_0$ is a new response at $x_0$, with error
@@ -145,7 +145,7 @@ it is the quantity we actually want to be small, and it typically falls and
 then rises as flexibility increases.
 
 The decomposition at a fixed value $x_0$,
-$E\left[\left(Y_0-\hat{f}(x_0)\right)^2\right] = Var\left[\hat{f}(x_0)\right] + \left(Bias\left[\hat{f}(x_0)\right]\right)^2 + Var[\epsilon]$,
+$E\left[\left(Y_0-\hat{f}(x_0)\right)^2\right] = Var\left[\hat{f}(x_0)\right] + \left\{Bias\left[\hat{f}(x_0)\right]\right\}^2 + Var[\epsilon]$,
 averaged over $x_0$, says where that U comes from.
 A more flexible method follows the shape of the true $f$ more closely, which
 lowers the bias, but it also responds more to whichever training data it was

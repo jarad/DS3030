@@ -900,6 +900,50 @@ convention.
   $A_t$ is called an activation, as in the deep learning chapter, where
   the same symbol is the recurrent network's activations. The seed is
   20261120, in the `packages` chunk.
+- **In the post-Exam 2 review (`review/20-after-exam-2.qmd`)**, three
+  datasets carry the chapter. A **booking** (`modeldata::hotel_rates`, one
+  hotel in Portugal, the documentation's "Resort Hotel"; the response
+  `price` is `avg_price_per_room`, the price per night, shown without a
+  unit because the documentation gives no currency; $p = 11$
+  explanatory variables, among them `arrival_day`, the day of the year of
+  arrival; the two bookings of room type b dropped): 1,000 **test
+  bookings**, the **remaining bookings** (every other booking, the set from
+  which every training sample is drawn, never a synonym for training
+  data), and the **training bookings**, one random sample of $n = 500$
+  remaining bookings. An **applicant** (`modeldata::credit_data`, complete
+  cases, `Status` `good`/`bad` with `bad` the second level, coded
+  $y_i = 1$): 1,000 **test applicants**, the rest the **training
+  applicants**; in the classification study the training applicants are
+  called the **applicant pool**, the set training samples are drawn from,
+  as the remaining bookings are in the regression study; $p = 13$ is the
+  applicants' number of explanatory variables and $q = 23$ their number of
+  features after dummy coding, the support vector machines chapter's $q$,
+  used for the support vector weights and kernel sums. An **eruption**
+  (`datasets::faithful`), with the K-means chapter's words and
+  standardized features, $K$ the number of clusters, and clusters numbered
+  by increasing mean duration. The bias-variance study
+  uses the ridge chapter's notation except for the sample index: $M$
+  training samples indexed $s$ (not $m$, which keeps its meaning, the
+  number of variables tried per split), the test bookings
+  $i \in \mathcal{T}$, $\hat f^{(s)}(x_i)$ the prediction of one method at
+  one tuning value from sample $s$, $\bar f(x_i)$ their
+  average, and $\text{Variance}$ and $\text{MSE}$ in roman with no tuning
+  argument. $\text{MSE} - \text{Variance}$ is the estimate of the **squared
+  bias plus the irreducible error** (the figures' "Squared bias +
+  irreducible error") and is never called the squared bias alone; its
+  smallest value over all fits is called the estimated upper bound for
+  $\sigma^2$. Because $M$ is the sample count, the support vector margin is
+  named only in words. $K(x, x_i)$ is the radial kernel, always with its
+  arguments, and bare $K$ the number of clusters, so KNN's number of
+  neighbors is named only in words. The slack $\epsilon_i$ and the
+  cost-complexity $\alpha$ are flagged as unrelated to the regression error
+  and to the support-vector weights $\hat\alpha_i$, and $C_k$ (a cluster) to
+  the budget $C$, where each appears. $L$ is the number of
+  leaves a tree is pruned to (the subtree of the cost-complexity sequence
+  with at most $L$ leaves), $k$ the number of first trees of a forest used,
+  as in the bagging chapter, and $B$, $\nu$, $\delta$, $m$, `cost` and
+  $\gamma$ keep their lectures' meanings. The seed is 20261209, set once in
+  the `packages` chunk.
 - **The $p$ collision (feature count vs. fitted probability) is open —
   no decision yet.** `$p$` is used throughout for the number of features in a
   model, and Classification chapters also use $p(X)$ for the fitted
