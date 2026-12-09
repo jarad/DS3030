@@ -70,6 +70,8 @@ book:
     - part: "Language Models"
       chapters:
       - 14-language-models/10-large-language-models.qmd
+  appendices:
+    - review/20-after-exam-2.qmd
 
 format:
   html:

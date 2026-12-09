@@ -57,6 +57,7 @@ Update this whenever a chapter file is renamed or a new one is registered in
 | 2026-11-29 | New | | 12-unsupervised/10-k-means-clustering.qmd | |
 | 2026-11-29 | New | | 12-unsupervised/20-hierarchical-clustering.qmd | |
 | 2026-11-29 | New | | 12-unsupervised/30-clustering-in-practice.qmd | |
+| 2026-12-09 | New | | review/20-after-exam-2.qmd (appendix) | |
 
 The 2026-10-06 split moved LDA's Classifier evaluation, Credit card findings,
 and Student strata sections out of `04-classification/50-lda.html` into

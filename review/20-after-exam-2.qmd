@@ -1,0 +1,16 @@
+# Review after Exam 2
+
+[Slides for this review](20-after-exam-2_slides.html)
+
+This review covers the material taught after Exam 2, which the final examines:
+
+- Random forests
+- Boosting
+- Support vector machines
+- Bias and variance, in terms of model flexibility
+- K-means clustering
+- Hierarchical clustering
+
+The slides reuse the figures, tables, and equations of the chapters
+`08-trees/`, `09-svm/`, and `12-unsupervised/`; the notes for each topic are in
+those chapters.
