@@ -60,7 +60,7 @@ execute:
 <!-- derived-from: 12-unsupervised/10-k-means-clustering.qmd @ 90c9fdb -->
 <!-- derived-from: 12-unsupervised/20-hierarchical-clustering.qmd @ 90c9fdb -->
 <!-- derived-from: 02-learning/10-overview.qmd @ e171373 -->
-<!-- derived-from: 02-learning/20-regression.qmd @ e171373 -->
+<!-- derived-from: 02-learning/20-regression.qmd @ ff7d57e -->
 <!-- derived-from: 03-regression/30-feature-engineering.qmd @ 7906abe -->
 <!-- derived-from: 03-regression/40-flexibility.qmd @ e171373 -->
 <!-- derived-from: 06-regularization/20-ridge-regression.qmd @ 1ffd3f0 -->
