@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Renders every DS3030 slide deck (*_slides.qmd) and places the output where
 # the published site expects it: alongside its notes chapter under docs/,
-# with the _freeze figures it reuses copied to a matching docs/_freeze/ path
+# with the _freeze figures it reuses (its own chapter's and any other chapter's
+# it references) copied to a matching docs/_freeze/ path
 # (docs/ only ever holds what's served by GitHub Pages, so a deck's
 # ../_freeze/... image references need that mirror to keep resolving once
 # the deck moves there). CI calls this same script, so there is one
@@ -39,4 +40,12 @@ find . -name '*_slides.qmd' -not -path './docs/*' | while read -r f; do
     mkdir -p "docs/_freeze/$dir/$chapter/figure-html"
     cp -R "$freeze_dir/." "docs/_freeze/$dir/$chapter/figure-html/"
   fi
+  # Figures a deck reuses from other chapters (a review deck draws on many
+  # chapters): copy each referenced figure directory too.
+  grep -o '_freeze/[^")]*/figure-html' "$f" | sort -u | while read -r ref; do
+    if [ -d "$ref" ]; then
+      mkdir -p "docs/$ref"
+      cp -R "$ref/." "docs/$ref/"
+    fi
+  done
 done
