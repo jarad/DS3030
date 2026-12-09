@@ -100,16 +100,25 @@ MSE on the y-axis.
 
 ## Bias-variance Tradeoff (Mathematically)
 
-Over different training data sets, we want to reduce the *expected test MSE*, 
-which can be decomposed as follows:
+Over different training data sets, we want to reduce the *expected test MSE*.
+At a fixed value $x_0$ of the explanatory variables, the expected squared
+prediction error decomposes as
 
-$$E\left[\left(Y-\hat{f}(X)\right)^2\right] 
-= Var\left[\hat{f}(X)\right] + Bias\left[\hat{f}(X)\right]^2 + Var[\epsilon]$$
-where 
+$$E\left[\left(Y_0-\hat{f}(x_0)\right)^2\right]
+= Var\left[\hat{f}(x_0)\right] + \left(Bias\left[\hat{f}(x_0)\right]\right)^2 + Var[\epsilon]$$
+where
 
-- $Var[\hat{f}(X)]$ is the variance
-- $Bias[\hat{f}(X)]$ is the bias
-- $Var[\epsilon]$ is the irreducible error
+- $Y_0 = f(x_0) + \epsilon_0$ is a new response at $x_0$, with error
+$\epsilon_0$ independent of the training data,
+- the expectation and the variance are taken over training data sets (and, on
+the left, over $\epsilon_0$), with $x_0$ held fixed,
+- $Var\left[\hat{f}(x_0)\right]$ is the variance of the estimate at $x_0$ over
+training data sets,
+- $Bias\left[\hat{f}(x_0)\right] = E\left[\hat{f}(x_0)\right] - f(x_0)$ is the
+bias, and
+- $Var[\epsilon]$ is the irreducible error.
+
+Averaging this decomposition over $x_0$ gives the expected test MSE.
 
 ## Conclusion
 
@@ -135,9 +144,9 @@ estimation;
 it is the quantity we actually want to be small, and it typically falls and
 then rises as flexibility increases.
 
-The decomposition
-$E\left[\left(Y-\hat{f}(X)\right)^2\right] = Var\left[\hat{f}(X)\right] + Bias\left[\hat{f}(X)\right]^2 + Var[\epsilon]$
-says where that U comes from.
+The decomposition at a fixed value $x_0$,
+$E\left[\left(Y_0-\hat{f}(x_0)\right)^2\right] = Var\left[\hat{f}(x_0)\right] + \left(Bias\left[\hat{f}(x_0)\right]\right)^2 + Var[\epsilon]$,
+averaged over $x_0$, says where that U comes from.
 A more flexible method follows the shape of the true $f$ more closely, which
 lowers the bias, but it also responds more to whichever training data it was
 given, which raises the variance;
