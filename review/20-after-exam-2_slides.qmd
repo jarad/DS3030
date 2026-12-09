@@ -45,7 +45,7 @@ execute:
 
 ## Today
 
-<!-- derived-from: review/20-after-exam-2.qmd @ 49583c1 -->
+<!-- derived-from: review/20-after-exam-2.qmd @ ed207eb -->
 
 ::: {.columns}
 ::: {.column style="width: 52%; font-size: 0.85em"}
