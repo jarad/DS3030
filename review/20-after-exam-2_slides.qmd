@@ -50,6 +50,7 @@ execute:
 ::: {.columns}
 ::: {.column style="width: 52%; font-size: 0.85em"}
 - Tree ensembles
+  - Decision trees
   - Random forests
   - Boosting
 - Support vector machines
@@ -75,9 +76,9 @@ execute:
 :::
 
 ::: notes
-Review for the final, 50 minutes, on the methods taught since Exam 2, plus the one new measurement, the bias-variance trade-off of each supervised method on real data. Three datasets carry the review: hotel bookings (tree ensembles and the bias-variance study), credit applicants (support vector machines and the classifier comparison) and Old Faithful eruptions (clustering).
+Review for the final, 50 minutes, on the methods taught since Exam 2, plus the one new measurement, the bias-variance trade-off of each supervised method on real data. Three datasets carry the review: hotel bookings (tree ensembles and the bias-variance study), credit applicants (support vector machines and the classifier comparison) and Fiji earthquakes (clustering).
 
-Timing, about 50 minutes: title and Today 1, Tree ensembles 7, Support vector machines 5, Bias-variance trade-off 17, Classifier comparison 7, Clustering 12, Conclusion 1. The drop order if short is in the outline file: the repeated-sample study code, the tuning code of the support vector machine, Averaging, the credit Data visualization, Fitting a decision tree, and last the K-means objective, which defines K, C_k and WSS for the later clustering slides.
+Timing, about 50 minutes: title and Today 1, Tree ensembles 9, Support vector machines 4.5, Bias-variance trade-off 16.5, Classifier comparison 7, Clustering 11, Conclusion 1. The drop order if short is in the outline file: the repeated-sample study code, the tuning code of the support vector machine, Averaging, the credit Data visualization, Fitting a decision tree, the Decision tree algorithm, and last the K-means objective, which defines K, C_k and WSS for the later clustering slides.
 :::
 
 # Tree ensembles
@@ -133,6 +134,31 @@ modeldata::hotel_rates records 15,402 bookings of one hotel in Portugal, the "Re
 The tabs plot the price against the day of arrival and by reserved room type, for the remaining bookings. The price follows the season (July and August pool two years): the mean price is highest for arrivals in August, 198, and lowest in November, 53, with a steep rise from June into August. At any one time of year the prices still spread widely. Room type a, the most common (8,018 bookings), has median price 65; types g and h have medians of 171 and 199. A curve in one variable and a shift by another is the kind of structure trees find without features built by hand.
 :::
 
+## Decision tree algorithm
+
+::: {style="font-size: 0.58em"}
+1. Start with all $n$ training observations in one region, the root.
+2. In each current region $R$, find the split $(j, s)$ that minimizes the RSS of the two regions it makes, $R_1(j, s) = \left\{X \in R \mid X_j < s\right\}$ and $R_2(j, s) = \left\{X \in R \mid X_j \ge s\right\}$, and split.
+3. Repeat step 2 inside each new region until a stopping rule holds: the full tree $T_0$.
+4. For $\alpha \ge 0$, prune $T_0$ to the subtree $T \subseteq T_0$ that minimizes $C_\alpha(T) = \sum_{\ell=1}^{|T|}\sum_{i:\, x_i \in R_\ell}\left(y_i - \widehat y_{R_\ell}\right)^2 + \alpha|T|$, with $\alpha$ chosen by 10-fold cross-validation.
+5. Predict at $x$ with $\widehat y_{R_\ell}$, the mean of the leaf $R_\ell$ that $x$ falls in.
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.58em"}
+- $n$ — number of training observations; $x_i$, $y_i$ — explanatory variables and response of observation $i$; $X_j$ — explanatory variable $j$
+- $R_1(j, s)$, $R_2(j, s)$ — the two regions after splitting $R$ on variable $j$ at cut point $s$ (here only: later, $s$ indexes training samples)
+- $T$ — subtree of $T_0$; $|T|$ — its number of leaves ($L$ later); $R_\ell$ — its $\ell$th leaf
+- $\widehat y_{R_\ell}$ — mean response of the training observations in $R_\ell$
+- $\alpha$ — cost-complexity tuning parameter
+- `rpart()`'s `cp` — $\alpha$ divided by the root's RSS
+:::
+:::
+
+::: notes
+A regression tree is grown by recursive binary splitting and then pruned. Here only, s is the cut point of a split; from the bias-variance study on, s indexes training samples, and the number of leaves |T| is L. The split search is greedy: each split is the best at its own step. alpha is the cost-complexity tuning parameter, the RSS a leaf must remove to be worth keeping; rpart()'s cp is alpha divided by the root's RSS. A tree's predictions are step functions, and it has high variance: another training sample can change the first splits and every region below them.
+:::
+
 ## Fitting a decision tree
 
 ```r
@@ -153,25 +179,47 @@ c(leaves = sum(tree$frame$var == "<leaf>"),
 ```
 
 ::: notes
-A decision tree divides the values of the explanatory variables into rectangular regions and predicts the mean training response in each. Recursive binary splitting grows a full tree, which is pruned by cost complexity; rpart()'s cp is alpha divided by the root node's RSS, chosen by 10-fold cross-validation. Its predictions are step functions, and it has high variance: another training sample can change the first splits and every region below them. full_control, the full tree grown until no split is possible, and mse() are defined in the chapter's helper callout.
+The tree is grown to the full tree and pruned at the cp with the smallest 10-fold CV error, which is the tuning. full_control, the full tree grown until no split is possible, and mse() are defined in the chapter's helper callout.
+:::
+
+## Random forest algorithm
+
+::: {style="font-size: 0.6em"}
+1. For $b = 1, \ldots, B$:
+    a. draw a bootstrap sample: $n$ training observations drawn with replacement;
+    b. grow a tree $\widehat f^{*b}$ on it by recursive binary splitting, nearly full and not pruned, where at every split only $m$ of the $p$ explanatory variables, drawn at random afresh for that split, are candidates, and the best split among them is chosen.
+2. Predict with the average of the $B$ trees,
+$$\widehat f_{\text{rf}}(x) = \frac{1}{B}\sum_{b=1}^B \widehat f^{*b}(x),$$
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.6em"}
+- $B$ — number of trees, indexed $b$
+- $\widehat f^{*b}(x)$ — prediction at $x$ of the tree grown on bootstrap sample $b$
+- $m$ — variables tried per split; $m = p$ gives bagging
+- $\widehat f_{\text{rf}}(x)$ — the forest's prediction
+:::
+:::
+
+::: notes
+The star marks a quantity computed from a bootstrap sample. For a class, the forest's prediction is the majority vote of the trees. It averages over the trees of one forest; the f bar of the bias-variance study below averages over fits to different training samples. Each training observation is left out of about 1/e of the bootstrap samples; the trees that never saw it predict it, and these out-of-bag (OOB) predictions estimate the test error without refitting. The OOB error chooses m. B only needs to be large enough: adding trees does not overfit.
 :::
 
 ## Averaging
 
 ::: {style="font-size: 0.8em"}
-$$\rho\sigma^2 + \left(1 - \rho\right)\sigma^2/B$$
+$$Var\left[\widehat f_{\text{rf}}(x)\right] = \rho\sigma^2 + \frac{1 - \rho}{B}\sigma^2,$$
 :::
 
 ::: {.fragment}
 ::: {style="font-size: 0.7em"}
-- Variance of the average of $B$ predictions
-- $\sigma^2$ — variance of one tree's prediction
-- $\rho$ — correlation of two trees' predictions
+- $\sigma^2 = Var\left[\widehat f^{*b}(x)\right]$ — variance of one tree's prediction at $x$
+- $\rho$ — correlation of the predictions at $x$ of any two trees (every tree has variance $\sigma^2$)
 :::
 :::
 
 ::: notes
-B predictions with variance sigma squared and pairwise correlation rho average to this variance: more trees remove the second term, never the first. Here sigma squared and rho are the variance of one tree's prediction and the correlation of two trees' predictions, not the error variance. Each split of a random forest may use only m of the p explanatory variables, drawn at random, which makes the trees less correlated and so lowers rho sigma squared; m = p is bagging. Each training observation is left out of about 1/e of the bootstrap samples, and the trees that never saw it give its out-of-bag (OOB) prediction, so the OOB error estimates the test error without refitting.
+The variance of the forest's prediction at x. Here sigma squared is the variance of one tree's prediction at x, not the error variance. More trees remove the second term, never the first. Drawing the m candidate variables at random makes the trees less correlated, which lowers rho sigma squared; m = p is bagging.
 :::
 
 ## Fitting a random forest
@@ -195,7 +243,33 @@ No. of variables tried at each split: 3
 ```
 
 ::: notes
-The printout's mean of squared residuals is the OOB MSE, 978, with m = 3; the test MSE is 862. m is the tuning parameter, chosen by the OOB error. B only needs to be large enough: adding trees does not overfit.
+The printout's mean of squared residuals is the OOB MSE, 978, with m = 3; the test MSE is 862. m is the tuning parameter, chosen by the OOB error.
+:::
+
+## Boosting algorithm
+
+::: {style="font-size: 0.58em"}
+1. Set $\widehat f_0(x) = 0$ for every $x$, and $r_i = y_i$ for every training observation $i = 1, \ldots, n$.
+2. For $b = 1, \ldots, B$:
+    a. fit a tree $\widehat f^b$ of depth $\delta$ to the training data, with the residuals $r_1, \ldots, r_n$ as the response;
+    b. add a shrunken copy of it to the fit, $\widehat f_b(x) = \widehat f_{b-1}(x) + \nu\,\widehat f^b(x)$;
+    c. update the residuals, $r_i \leftarrow r_i - \nu\,\widehat f^b(x_i)$.
+3. Predict with the boosted model $\widehat f_B(x) = \sum_{b=1}^B \nu\,\widehat f^b(x)$.
+:::
+
+::: {.fragment}
+::: {style="font-size: 0.58em"}
+- $B$ — number of trees, indexed $b$
+- $\widehat f^b(x)$ — prediction at $x$ of the $b$th tree; $\widehat f_b(x)$ — boosted model after $b$ trees
+- $n$ — number of training observations; $y_i$ — response of observation $i$
+- $r_i$ — current residual of observation $i$
+- $\nu$, $0 < \nu \le 1$ — shrinkage (learning rate)
+- $\delta$ — depth of each tree; $\delta = 1$ is a stump
+:::
+:::
+
+::: notes
+Boosting for regression trees, with B trees of depth delta and shrinkage nu. The tree has no star: it is not fit to a bootstrap sample. The depth is the largest number of splits on a path from the root to a leaf. xgboost follows these steps with a few different defaults, listed in the Boosting lecture; among them, it starts from the mean training response rather than 0. The shrinkage nu (learning_rate) and the depth delta (max_depth) are fixed in advance; the number of trees B (nrounds) is chosen by cross-validation, because boosting overfits when B is too large. Each tree is fit to what the trees before it got wrong, so boosting reduces bias; a forest's trees are grown independently and averaged, which reduces variance.
 :::
 
 ## Fitting boosting
@@ -218,7 +292,7 @@ B_cv
 ```
 
 ::: notes
-Boosting starts from a constant fit, fits a tree of depth delta to the current residuals, adds nu times its predictions to the fit, updates the residuals, and repeats B times. The shrinkage nu (learning_rate) and the depth delta (max_depth) are fixed in advance; the number of trees B (nrounds) is chosen by cross-validation, because boosting overfits when B is too large. CV(10)(B) is smallest at B = 463 of the 2,000 tried. d_train, the training bookings as xgboost's matrix of features, and B_max are defined in the chapter's callout. The refit model has test MSE 605, against 862 for the forest, 1,097 for the pruned tree with 22 leaves, and 3,959 for predicting every test booking by the mean training price.
+CV(10)(B) is smallest at B = 463 of the 2,000 tried. d_train, the training bookings as xgboost's matrix of features, and B_max are defined in the chapter's callout. The refit model has test MSE 605, against 862 for the forest, 1,097 for the pruned tree with 22 leaves, and 3,959 for predicting every test booking by the mean training price.
 :::
 
 ## Ensemble summary
@@ -683,7 +757,7 @@ cv_radial$best.parameters
 ```
 
 ::: notes
-radial_costs and radial_gammas are the grids of the previous slide, defined in the chapter's callout. The grid search took 59 seconds, the longest of the fits, and logistic regression 0.01 seconds. The default gamma, 1/23, is not on the tuning grid; its 10-fold CV error, 20.6%, is 0.6 percentage points above the chosen pair's 20.0%, too small for cross-validation to separate the two, and on the test applicants the two have the same error rate.
+radial_costs and radial_gammas are the grids of the previous slide, defined in the chapter's callout. The grid search took 61 seconds, the longest of the fits, and logistic regression 0.02 seconds. The default gamma, 1/23, is not on the tuning grid; its 10-fold CV error, 20.6%, is 0.6 percentage points above the chosen pair's 20.0%, too small for cross-validation to separate the two, and on the test applicants the two have the same error rate.
 :::
 
 ## Test error rates
@@ -703,9 +777,9 @@ The figure plots each classifier's test error rate, with two standard errors on 
 |Every applicant good      |&ndash;                      |          &ndash;|           24.3|  &ndash;|
 |Logistic regression       |&ndash;                      |          &ndash;|           18.0|      0.0|
 |Classification tree       |19 leaves                    |             21.7|           19.5|      0.1|
-|Random forest             |$m = 8$                      |             20.6|           18.5|     19.4|
-|Support vector classifier |`cost` = 10                  |             19.8|           18.8|     14.5|
-|Support vector machine    |`cost` = 10, $\gamma = 0.01$ |             20.0|           17.3|     59.5|
+|Random forest             |$m = 8$                      |             20.6|           18.5|     21.1|
+|Support vector classifier |`cost` = 10                  |             19.8|           18.8|     15.3|
+|Support vector machine    |`cost` = 10, $\gamma = 0.01$ |             20.0|           17.3|     61.2|
 
 :::
 
@@ -729,32 +803,32 @@ On these applicants the flexible methods gain little over a flat boundary. On th
 # Clustering
 
 ::: notes
-Question: the K-means lecture asked whether Old Faithful's eruptions come in distinct kinds. Do K-means and hierarchical clustering, applied to the same eruptions, find the same kinds? There is no response, so there is no training and test data and no test error. K is the number of clusters.
+Question: the documentation of datasets::quakes notes two clear planes of seismic activity near Fiji. Do K-means and hierarchical clustering, applied to the longitude and depth of the earthquakes, find those groups, and do they agree on how many there are? There is no response, so there is no training and test data and no test error. K is the number of clusters.
 :::
 
-## Old Faithful eruptions
+## Fiji earthquakes
 
 ::: {style="font-size: 0.75em"}
 - Response: none
 - Explanatory variables ($p = 2$):
-  - `eruptions`: duration (minutes)
-  - `waiting`: waiting time to the next eruption (minutes)
+  - `long`: longitude (degrees east)
+  - `depth`: depth (km)
 :::
 
 ::: {style="font-size: 0.75em; margin-top: 1em"}
-- Eruptions: 272
+- Earthquakes: 300
 :::
 
 ::: notes
-datasets::faithful: 272 eruptions, each with its duration (eruptions) and the waiting time to the next eruption (waiting), both in minutes. The features are the standardized durations and waiting times, x_ij = (v_ij minus the mean of variable j) divided by the standard deviation of variable j, with v_ij the recorded value.
+datasets::quakes records 1,000 earthquakes of magnitude 4.0 or more in a region near Fiji since 1964, with the latitude, longitude, depth, magnitude and number of reporting stations of each. A random 300 of them are used here, so that the dendrogram stays legible. The features are the standardized longitudes and depths, x_ij = (v_ij minus the mean of variable j) divided by s_j, with v_ij the recorded value and s_j the standard deviation of variable j; K is the number of clusters (earlier in the course, K was the number of classes, and the number of neighbors in KNN).
 :::
 
 ## Data visualization
 
-![](../_freeze/review/20-after-exam-2/figure-html/eruptions-figure-1.png){height=540}
+![](../_freeze/review/20-after-exam-2/figure-html/earthquakes-figure-1.png){height=540}
 
 ::: notes
-Two groups are visible: short eruptions followed by short waits, and long eruptions followed by long waits, with few eruptions between.
+Two groups are clear: 61 earthquakes west of 175 degrees, all but 3 of them shallower than 400 km, and the 239 eastern ones. The eastern earthquakes lie along a band, shallow in the east and deep near 180 degrees, dense at both ends (103 shallower than 250 km and 107 deeper than 400 km) with 29 between, so splitting them into a third group, shallow against deep, is a judgment. The standard deviation of the depth is 214 km and that of the longitude 6.0 degrees, so on the recorded scales a difference in depth swamps any difference in longitude.
 :::
 
 ## K-means objective
@@ -772,39 +846,39 @@ $$\text{WSS} = \sum_k\sum_{i \in C_k}\|x_i - \bar x_{C_k}\|^2$$
 :::
 
 ::: notes
-K-means partitions the observations into K clusters to minimize the within-cluster sum of squares, half the total within-cluster variation. C_k is the set of observations in cluster k, not the budget C of the support vector classifier. From K random observations as centroids, alternate assigning each observation to its nearest centroid and moving each centroid to its cluster's mean; neither step raises WSS, so it stops at a local optimum. The remedy is many random starts (nstart), keeping the clustering with the smallest WSS. WSS falls with every added cluster, so it cannot choose K. Features are standardized unless their spreads are comparable.
+K-means partitions the observations into K clusters to minimize the within-cluster sum of squares, half the total within-cluster variation. C_k is the set of observations in cluster k, not the budget C of the support vector classifier. From K random observations as centroids, alternate assigning each observation to its nearest centroid and moving each centroid to its cluster's mean; neither step raises WSS, so it stops at a local optimum. The remedy is many random starts (nstart), keeping the clustering with the smallest WSS. WSS falls with every added cluster, so it cannot choose K (the elbow is a judgment). Features are standardized unless their spreads are comparable.
 :::
 
 ## Fitting K-means
 
 ```r
-# Standardized features; K-means with K = 2 and 20 random starts.
-features <- scale(faithful)
+# Standardized features; K-means with K = 3 and 20 random starts.
+features <- scale(earthquakes)
 n_starts <- 20
-km_2 <- kmeans(features, centers = 2, nstart = n_starts)
-km_2$size
+km_3 <- kmeans(features, centers = 3, nstart = n_starts)
+km_3$size
 ```
 
 ```
-[1]  98 174
+[1] 112 128  60
 ```
 
 ::: notes
-The output is the size of each of the two clusters.
+The output is the size of each of the three clusters.
 :::
 
 ## Fitting hierarchical clustering
 
 ```r
-# Complete linkage on Euclidean distances; cut into K = 2 clusters.
+# Complete linkage on Euclidean distances; cut into K = 3 clusters.
 hc_complete <- hclust(dist(features), method = "complete")
-table(cutree(hc_complete, k = 2))
+table(cutree(hc_complete, k = 3))
 ```
 
 ```
 
-  1   2 
-175  97 
+  1   2   3 
+137 102  61 
 ```
 
 ::: notes
@@ -816,7 +890,7 @@ Hierarchical clustering starts with every observation in its own cluster and fus
 ![](../_freeze/review/20-after-exam-2/figure-html/dendrogram-figure-1.png){height=540}
 
 ::: notes
-The dendrogram of the complete-linkage tree, cut into 2 clusters. The last fusion, at height 4.76, joins two clusters, each formed by fusions at heights of at most 2.78; the long vertical branches between those heights are why a cut there, into 2 clusters, is the natural one. Below it the fusions come at heights close together.
+The dendrogram of the complete-linkage tree, cut into 3 clusters at the dotted line. The last fusion, at height 4.20, joins a western cluster of 61 earthquakes (mean longitude 168.4 degrees) to an eastern one of 239 (182.3 degrees). The fusion at 3.23 joins the eastern cluster's two parts, a deep one (mean depth 507 km) and a shallow one (113 km), so the cut at the dotted line, into 3 clusters, separates them.
 :::
 
 ## Partitions
@@ -842,7 +916,7 @@ The dendrogram of the complete-linkage tree, cut into 2 clusters. The last fusio
 :::
 
 ::: notes
-Each tab shows the clusters of one method at K = 2 and K = 3, each on the standardized features and each cut to the same K; K-means uses 20 random starts. Clusters are numbered in order of increasing mean duration. At K = 2 every method finds the short and the long eruptions. At K = 3 they differ, because the data hold no third group to find. K-means splits the long eruptions into two clusters, of 79 and 96 eruptions. Complete and average linkage, whose 3 clusters must nest inside their 2, split one of their 2 clusters, with sizes 97, 57, and 118 and 97, 17, and 158. Single linkage separates 1 eruption from the rest of its cluster: it fuses the closest pair at each step, so an eruption a little apart from its neighbors is the last to join.
+Each tab shows the clusters of one method at K = 2 and K = 3, each on the standardized features and each cut to the same K; K-means uses 20 random starts. Clusters are numbered from west to east by mean longitude. At K = 2 every method separates the western earthquakes from the eastern ones. At K = 3, K-means and complete and average linkage keep the western cluster and split the eastern one by depth: K-means into clusters of 128 and 112 earthquakes, with mean depths 530 and 131 km. Complete and average linkage, whose 3 clusters must nest inside their 2, split the eastern cluster in the same way: complete linkage gives sizes 61, 137, and 102, and average linkage 58, 103, and 139. Single linkage instead separates 2 earthquakes from the rest of their cluster: it fuses the closest pair at each step, so earthquakes a little apart from their neighbors are the last to join.
 :::
 
 ## Cluster count
@@ -860,36 +934,36 @@ Each tab shows the clusters of one method at K = 2 and K = 3, each on the standa
 :::
 
 ::: notes
-The tabs show the evidence each method gives about K: the WSS of K-means for K = 1, ..., 8, and the height of the fusion that leaves K clusters in the complete-linkage tree. The WSS falls by 463 from K = 1 to K = 2 and by 23 from 2 to 3, then by less at each step: an elbow at K = 2. The fusion heights fall from 4.76 to 2.78 between K = 1 and K = 2, the largest gap. Both point to 2 clusters, and both are judgments: neither criterion has a minimum to choose.
+The tabs show the evidence each method gives about K: the WSS of K-means for K = 1, ..., 8, and the height of the fusion that leaves K clusters in the complete-linkage tree. The WSS falls by 300 from K = 1 to K = 2 and by 223 from 2 to 3, then by at most 23 at each later step: an elbow at K = 3. A cut between the fusions that leave K and K + 1 clusters gives K + 1 clusters. The largest gap in the fusion heights, 0.97, between K = 1 and K = 2, favors 2 clusters; the next largest, 0.83, between K = 3 and K = 4, favors 4; the gap that gives 3 clusters is only 0.31. The elbow points to 3 and the fusion heights to 2 or 4, and both are judgments: neither has a minimum to choose. The disagreement is a feature of this sample: on all 1,000 earthquakes the complete-linkage gaps are 0.47, 1.24 and 0.25, and the largest favors 3 clusters.
 :::
 
 ## Agreement
 
 ::: {.auto-table}
 
-|Method                    | Alike, K = 2| Alike, K = 3| WSS, K = 2| WSS, K = 3|
-|:-------------------------|------------:|------------:|----------:|----------:|
-|K-means                   |          272|          272|       79.3|       56.1|
-|Complete linkage          |          271|          250|       79.3|       58.3|
-|Average linkage           |          271|          210|       79.3|       62.4|
-|Single linkage            |          271|          192|       79.3|       77.8|
-|Complete linkage, minutes |          257|          197|      130.5|      105.8|
+|Method                           | Alike, K = 2| Alike, K = 3| WSS, K = 2| WSS, K = 3|
+|:--------------------------------|------------:|------------:|----------:|----------:|
+|K-means                          |          300|          300|      298.2|       75.3|
+|Complete linkage                 |          295|          283|      301.2|       92.3|
+|Average linkage                  |          296|          273|      299.5|       89.1|
+|Single linkage                   |          296|          184|      299.5|      287.7|
+|Complete linkage, recorded units |          162|          206|      354.3|      310.7|
 
 :::
 
 ::: notes
-The table compares each clustering with K-means at the same K: the number of eruptions placed alike, after matching the cluster numbers in the way that places the most eruptions alike, and the WSS of each clustering on the standardized features. The last row is complete linkage on the recorded minutes, not standardized. At K = 2 the hierarchical clusterings on standardized features place all but at most 1 of the 272 eruptions as K-means does. At K = 3 the agreement falls, and K-means has the smallest WSS, as expected: it seeks the minimum WSS for the given K, here from 20 random starts, while a cut tree is built one greedy fusion at a time and must nest. Without standardization, complete linkage places 15 eruptions differently from K-means even at K = 2: in minutes, the waiting time's larger spread dominates the distances.
+The table compares each clustering with K-means at the same K: the number of earthquakes placed alike, after matching the cluster numbers in the way that places the most earthquakes alike, and the WSS of each clustering on the standardized features. The last row is complete linkage on the recorded degrees and km, not standardized. At K = 2 the hierarchical clusterings on standardized features place all but at most 5 of the 300 earthquakes as K-means does. At K = 3 the agreement falls, to 184 for single linkage, and K-means has the smallest WSS, as expected: it seeks the minimum WSS for the given K, here from 20 random starts, while a cut tree is built one greedy fusion at a time and must nest. Without standardization, complete linkage places 138 earthquakes differently from K-means even at K = 2. In degrees and km, the depth's standard deviation of 214 against the longitude's 6.0 makes the distances almost entirely differences in depth: its 3 clusters are depth bands, from 40 to 221 km, 230 to 450 km and 470 to 658 km, and the western earthquakes are never a cluster of their own.
 :::
 
 ## Conclusion
 
-- A forest reduces variance and boosting bias; only boosting overfits
+- A forest reduces variance and boosting bias; more trees overfit only boosting
 - A large `cost` is a small budget; $\gamma$ sets how local the kernel is
 - More flexibility: higher variance, mostly lower bias; test error often U&#8209;shaped
 - The variance is estimable; the squared bias only with the irreducible error
 - Choose flexibility by cross-validation or OOB error, never the test data
-- Clustering has no response, depends on scaling, and does not choose $K$
+- Clustering depends on scaling; the elbow and fusion heights can disagree on $K$
 
 ::: notes
-The tree ensembles combine many trees in two opposite ways, and the number of trees is the exception among the flexibility knobs: it lowers the variance and leaves the bias alone. A repeated-sample study estimates the variance directly and the squared bias only together with the irreducible error, since the true mean response is unknown. For a class the error rate has no additive decomposition of that form, but the same U-shaped test error appears, and on a problem whose classes overlap heavily the flexible methods may do no better than a flat boundary. K-means finds one partition for a K chosen in advance and needs many random starts; hierarchical clustering builds one nested tree from which every K is read, and its clusters depend on the linkage. For the final, the review's comparisons are the questions to be able to answer about any of these methods: what it fits, which tuning parameters set its flexibility and which way each moves the bias and the variance, how those parameters are chosen without the test data, and, for clustering, what the result depends on.
+The tree ensembles combine many trees in two opposite ways, and the number of trees is the exception among the flexibility knobs: it lowers the variance and leaves the bias alone. A repeated-sample study estimates the variance directly and the squared bias only together with the irreducible error, since the true mean response is unknown. For a class the error rate has no additive decomposition of that form, but the same U-shaped test error appears, and on a problem whose classes overlap heavily the flexible methods may do no better than a flat boundary. K-means finds one partition for a K chosen in advance and needs many random starts; hierarchical clustering builds one nested tree from which every K is read, and its clusters depend on the linkage. Neither has a response or a test error, both depend on the scaling of the features (a variable recorded on a larger scale dominates the distances unless the features are standardized), and neither chooses K by itself: the WSS elbow and the fusion heights can point to different K. For the final, the review's comparisons are the questions to be able to answer about any of these methods: what it fits, which tuning parameters set its flexibility and which way each moves the bias and the variance, how those parameters are chosen without the test data, and, for clustering, what the result depends on.
 :::

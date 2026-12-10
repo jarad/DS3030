@@ -2128,11 +2128,17 @@ comparisons across them. Three datasets: hotel bookings
 (`modeldata::hotel_rates`, price per night, a regression response) for
 the tree ensembles and the bias-variance study, credit applicants
 (`modeldata::credit_data`, `Status` good or bad) for the support vector
-machines and the classifier comparison, and Old Faithful eruptions
-(`datasets::faithful`) for clustering. Its objectives: compare random
-forests and boosting (how each combines trees, their tuning parameters,
-whether each mainly reduces variance or bias, why more trees cannot
-overfit a forest but can overfit boosting); compare the support vector
+machines and the classifier comparison, and a sample of Fiji earthquakes
+(`datasets::quakes`, longitude and depth, two variables on very different
+scales) for clustering. Its objectives: state the algorithms that grow a
+pruned decision tree (recursive binary splitting, then cost-complexity
+pruning), a random forest (bootstrap samples, $m$ variables per split,
+the average $\hat f_{\text{rf}}(x)$ with variance
+$\rho\sigma^2 + (1 - \rho)\sigma^2/B$) and a boosted model (trees fit to
+residuals, shrunk by $\nu$); compare random forests and boosting (how
+each combines trees, their tuning parameters, whether each mainly reduces
+variance or bias, why more trees cannot overfit a forest but can overfit
+boosting); compare the support vector
 classifier with the radial-kernel support vector machine and how `cost`
 and $\gamma$ change the boundary; define the variance and squared bias of
 a prediction at a fixed test point over repeated training samples,
@@ -2148,10 +2154,10 @@ gives high bias and which high variance, and interpret curves of
 variance, squared bias and test error against them; evaluate tuned
 classifiers by their CV or OOB error, their test error and their
 computing cost, with every tuning parameter chosen without the test
-data; and
-compare K-means with hierarchical clustering (one partition for a chosen
-$K$ against a nested tree, choosing $K$ from the WSS elbow or the fusion
-heights, standardization and linkage, agreement between clusterings).
+data; and compare K-means with hierarchical clustering (one partition for
+a chosen $K$ against a nested tree, choosing $K$ from the WSS elbow or the
+fusion heights, which can disagree, standardization and linkage,
+agreement between clusterings).
 
 ## What has already been assessed
 

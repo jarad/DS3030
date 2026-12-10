@@ -918,10 +918,23 @@ convention.
   as the remaining bookings are in the regression study; $p = 13$ is the
   applicants' number of explanatory variables and $q = 23$ their number of
   features after dummy coding, the support vector machines chapter's $q$,
-  used for the support vector weights and kernel sums. An **eruption**
-  (`datasets::faithful`), with the K-means chapter's words and
-  standardized features, $K$ the number of clusters, and clusters numbered
-  by increasing mean duration. The bias-variance study
+  used for the support vector weights and kernel sums. An **earthquake**
+  (`datasets::quakes`, a random 300 of the 1,000, with `long` in degrees
+  east and `depth` in km; depth axes increase downward), with the K-means
+  chapter's words and standardized features, $K$ the number of clusters,
+  and clusters numbered west to east by mean longitude. The tree
+  algorithms use the lectures' symbols: $(j, s)$ a split on variable $j$
+  at cut point $s$ (the decision trees lecture's symbol, flagged where it
+  appears because $s$ later indexes training samples), $T_0$, $T$, $|T|$,
+  $R_\ell$, $\hat y_{R_\ell}$ and $C_\alpha(T)$ as in that lecture,
+  $\hat f^{*b}$ the tree grown on bootstrap sample $b$, $\hat f^b$ and
+  $\hat f_b$ the $b$th boosted tree and the boosted model after $b$ trees,
+  and $r_i$ the current residual. The forest's prediction is
+  $\hat f_{\text{rf}}(x) = \frac{1}{B}\sum_b\hat f^{*b}(x)$, written with
+  a subscript, like the bagging lecture's $\hat f_{\text{bag}}$, because
+  $\bar f(x_i)$ is the bias-variance study's average over training
+  samples; in its variance $\rho\sigma^2 + (1 - \rho)\sigma^2/B$,
+  $\sigma^2$ is the variance of one tree's prediction. The bias-variance study
   uses the ridge chapter's notation except for the sample index: $M$
   training samples indexed $s$ (not $m$, which keeps its meaning, the
   number of variables tried per split), the test bookings
@@ -942,8 +955,10 @@ convention.
   leaves a tree is pruned to (the subtree of the cost-complexity sequence
   with at most $L$ leaves), $k$ the number of first trees of a forest used,
   as in the bagging chapter, and $B$, $\nu$, $\delta$, $m$, `cost` and
-  $\gamma$ keep their lectures' meanings. The seed is 20261209, set once in
-  the `packages` chunk.
+  $\gamma$ keep their lectures' meanings. The seed is 20261209, set in
+  the `packages` chunk and set again at the start of the Clustering
+  section, so that section's draws do not depend on the sections before
+  it.
 - **The $p$ collision (feature count vs. fitted probability) is open —
   no decision yet.** `$p$` is used throughout for the number of features in a
   model, and Classification chapters also use $p(X)$ for the fitted

@@ -73,8 +73,10 @@ okabe_ito <- c("#E69F00",
 ### Learning objectives
 After this lecture you should be able to
 
-- **compare** random forests and boosting: how each combines trees, which
-tuning parameters each has, and whether each mainly reduces variance or
+- **state** the algorithms that grow a pruned decision tree, a random
+forest and a boosted model, and **compare** random forests and boosting:
+how each combines trees, which tuning parameters each has, and whether each
+mainly reduces variance or
 bias, and **explain** why adding trees cannot overfit a random forest but
 can overfit boosting,
 - **compare** the support vector classifier with the support vector
@@ -123,8 +125,9 @@ samples.
 - **Credit applicants**, for the support vector machines and the
 comparison: the support vector machines of this course classify, so a
 comparison that includes them needs a response with two classes.
-- **Old Faithful eruptions**, the data of the K-means lecture, clustered
-here by both methods.
+- **Fiji earthquakes**, a sample of the earthquakes of `datasets::quakes`,
+clustered by both methods on their longitude and depth, two variables on
+very different scales.
 
 The code chunks shown in the open call two short helpers, `mse()` and
 `error_rate()`, and one `rpart()` setting, `full_control`, defined in the
@@ -353,14 +356,43 @@ A [decision tree](../08-trees/10-decision-trees.qmd) divides the values of
 the explanatory variables into rectangular regions and predicts the mean
 training response in each.
 
-- **Fit.** Recursive binary splitting: each split chooses the variable and
-cut point that most reduce the RSS of the two new regions.
-- **Tuning.** A full tree is pruned by cost complexity, minimizing the RSS
-plus $\alpha$ times the number of leaves; `rpart()`'s `cp` is $\alpha$
-divided by the root node's RSS, chosen by 10-fold cross-validation.
-- **Remember.** Its predictions are step functions, and it has high
-variance: another training sample can change the first splits and every
-region below them.
+#### Algorithm
+
+A regression tree is grown by recursive binary splitting and then pruned:
+
+1. Start with all $n$ training observations in one region, the root.
+2. In each current region $R$, find the split $(j, s)$ that minimizes the
+RSS of the two regions it makes,
+$R_1(j, s) = \left\{X \in R \mid X_j < s\right\}$ and
+$R_2(j, s) = \left\{X \in R \mid X_j \ge s\right\}$, and split.
+3. Repeat step 2 inside each new region until a stopping rule holds. The
+result is the full tree $T_0$.
+4. For a tuning parameter $\alpha \ge 0$, prune $T_0$ to the subtree
+$T \subseteq T_0$ that minimizes
+$C_\alpha(T) = \sum_{\ell=1}^{|T|}\sum_{i:\, x_i \in R_\ell}\left(y_i - \hat y_{R_\ell}\right)^2 + \alpha|T|$,
+with $\alpha$ chosen by 10-fold cross-validation.
+5. Predict at $x$ with $\hat y_{R_\ell}$, the mean of the leaf $R_\ell$ that
+$x$ falls in,
+
+where
+
+- $x_i$ and $y_i$ are the explanatory variables and the response of
+training observation $i$, and $X_j$ is explanatory variable $j$,
+- $R$ is the region being split, and $R_1(j, s)$ and $R_2(j, s)$ are the
+two regions after splitting it on variable $j$ at cut point $s$ (here
+only: from the bias-variance study on, $s$ indexes training samples),
+- $T$ is a subtree of $T_0$, $|T|$ its number of leaves ($L$ in the
+bias-variance study), $R_\ell$ its $\ell$th leaf, and $\hat y_{R_\ell}$ the
+mean response of the training observations in $R_\ell$, and
+- $\alpha$ is the cost-complexity tuning parameter, the RSS a leaf must
+remove to be worth keeping; `rpart()`'s `cp` is $\alpha$ divided by the
+root's RSS.
+
+The split search is greedy: each split is the best at its own step. A
+tree's predictions are step functions, and it has high variance: another
+training sample can change the first splits and every region below them.
+
+#### Fitting
 
 ```{r tree-fit}
 # Full tree, pruned at the cp with the smallest 10-fold CV error.
@@ -380,21 +412,56 @@ A [random forest](../08-trees/20-bagging-and-random-forests.qmd) averages
 many nearly full trees, each grown on its own bootstrap sample of the
 training data.
 
-- **Averaging.** $B$ predictions with variance $\sigma^2$ and pairwise
-correlation $\rho$ average to variance
-$\rho\sigma^2 + \left(1 - \rho\right)\sigma^2/B$: more trees remove the
-second term, never the first. Here $\sigma^2$ and $\rho$ are the variance
-of one tree's prediction and the correlation of two trees' predictions,
-not the error variance.
-- **Random variable inclusion.** Each split may use only $m$ of the $p$
-explanatory variables, drawn at random, which makes the trees less
-correlated and so lowers $\rho\sigma^2$; $m = p$ is bagging.
-- **Out-of-bag error.** Each training observation is left out of about
-$1/e$ of the bootstrap samples; the trees that never saw it predict it,
-and these out-of-bag (OOB) predictions estimate the test error without
-refitting.
-- **Tuning.** $m$, chosen by the OOB error. $B$ only needs to be large
-enough: adding trees does not overfit.
+#### Algorithm
+
+1. For $b = 1, \ldots, B$:
+    a. draw a bootstrap sample: $n$ training observations drawn with
+    replacement;
+    b. grow a tree $\hat f^{*b}$ on it by recursive binary splitting,
+    nearly full and not pruned, where at every split only $m$ of the $p$
+    explanatory variables, drawn at random afresh for that split, are
+    candidates, and the best split among them is chosen.
+2. Predict with the average of the $B$ trees,
+$$\hat f_{\text{rf}}(x) = \frac{1}{B}\sum_{b=1}^B \hat f^{*b}(x),$$
+
+where
+
+- $B$ is the number of trees, indexed $b$,
+- $\hat f^{*b}(x)$ is the prediction at $x$ of the tree grown on bootstrap
+sample $b$, the star marking a quantity computed from a bootstrap sample,
+- $m$ is the number of variables tried per split; $m = p$ gives bagging,
+and
+- $\hat f_{\text{rf}}(x)$ is the forest's prediction (for a class, the
+majority vote of the trees). It averages over the trees of one forest; the
+$\bar f(x_i)$ of the bias-variance study below averages over fits to
+different training samples.
+
+#### Averaging
+
+The variance of the forest's prediction at $x$ is
+
+$$Var\left[\hat f_{\text{rf}}(x)\right] = \rho\sigma^2 + \frac{1 - \rho}{B}\sigma^2,$$
+
+where
+
+- $\sigma^2 = Var\left[\hat f^{*b}(x)\right]$ is the variance of one tree's
+prediction at $x$, not the error variance, and
+- $\rho$ is the correlation between the predictions at $x$ of any two
+trees (every tree having the same variance $\sigma^2$).
+
+More trees remove the second term. Drawing the $m$
+candidate variables at random makes the trees less correlated, which
+lowers $\rho\sigma^2$.
+
+#### Tuning
+
+Each training observation is left out of about $1/e$ of the bootstrap
+samples; the trees that never saw it predict it, and these out-of-bag
+(OOB) predictions estimate the test error without refitting. The OOB
+error chooses $m$. $B$ only needs to be large enough: adding trees does
+not overfit.
+
+#### Fitting
 
 ```{r forest-fit}
 # Random forest: 500 trees (the default), m = floor(p / 3) per split.
@@ -411,16 +478,47 @@ MSE is `r fmt(mse(test$price, predict(forest, test)), 0)`.
 [Boosting](../08-trees/30-boosting.qmd) adds small trees one after
 another.
 
-- **Algorithm.** Start from a constant fit; fit a tree of depth $\delta$ to
-the current residuals; add $\nu$ times its predictions to the fit; update
-the residuals; repeat $B$ times.
-- **Tuning.** The shrinkage $\nu$ (`learning_rate`) and the depth $\delta$
+#### Algorithm
+
+Boosting for regression trees, with $B$ trees of depth $\delta$ and
+shrinkage $\nu$:
+
+1. Set $\hat f_0(x) = 0$ for every $x$, and $r_i = y_i$ for every training
+observation $i = 1, \ldots, n$.
+2. For $b = 1, \ldots, B$:
+    a. fit a tree $\hat f^b$ of depth $\delta$ to the training data, with the
+    residuals $r_1, \ldots, r_n$ as the response;
+    b. add a shrunken copy of it to the fit,
+    $\hat f_b(x) = \hat f_{b-1}(x) + \nu\,\hat f^b(x)$;
+    c. update the residuals, $r_i \leftarrow r_i - \nu\,\hat f^b(x_i)$.
+3. Predict with the boosted model
+$$\hat f_B(x) = \sum_{b=1}^B \nu\,\hat f^b(x),$$
+
+where
+
+- $B$ is the number of trees, indexed $b$,
+- $\hat f^b(x)$ is the prediction at $x$ of the $b$th tree (no star: it is
+not fit to a bootstrap sample), and $\hat f_b(x)$ the boosted model after
+$b$ trees,
+- $r_i$ is the current residual of training observation $i$,
+- $\nu$, with $0 < \nu \le 1$, is the shrinkage, or learning rate, and
+- $\delta$ is the depth of each tree, the largest number of splits on a
+path from the root to a leaf; $\delta = 1$ is a stump.
+
+`xgboost` follows these steps with a few different defaults, listed in the
+Boosting lecture; among them, it starts from the mean training response
+rather than 0.
+
+#### Tuning
+
+The shrinkage $\nu$ (`learning_rate`) and the depth $\delta$
 (`max_depth`) are fixed in advance; the number of trees $B$ (`nrounds`) is
 chosen by cross-validation, because boosting overfits when $B$ is too
-large.
-- **Remember.** Each tree is fit to what the trees before it got wrong, so
+large. Each tree is fit to what the trees before it got wrong, so
 boosting reduces bias; a forest's trees are grown independently and
 averaged, which reduces variance.
+
+#### Fitting
 
 `xgboost` takes a numeric matrix of features, built in the callout as
 `d_train` from the training bookings.
@@ -592,7 +690,8 @@ The pruned tree predicts `r tree_steps` different prices over the year
 for this booking, a few flat steps. The forest averages
 `r forest$ntree` trees whose steps fall in different places, so its curve
 is smoother, made of many small steps. Boosting's curve is a sum of
-`r big(B_cv)` shrunken trees of depth `r params$max_depth`; it also rises through the summer
+`r big(B_cv)` shrunken trees of depth `r params$max_depth`; it also rises
+through the summer
 in many small steps. All three are step functions of the day of arrival,
 since every tree is.
 
@@ -778,7 +877,8 @@ with a bad credit have been in their job for less time, a median of
 `r seniority_median[["good"]]`. The share of bad credits is
 `r pct(records_bad[["yes"]], 0)` among applicants with `Records` yes and
 `r pct(records_bad[["no"]], 0)` among the rest, and over both values of
-`Records` it is highest for part-time jobs. In both plots the classes overlap heavily: neither
+`Records` it is highest for part-time jobs. In both plots the classes
+overlap heavily: neither
 seniority nor job and records comes near separating them.
 
 ### Support vector classifier
@@ -1001,7 +1101,8 @@ the test bookings, for training samples drawn from the remaining bookings
 are a finite pool, but each sample is only
 $n/N$ = `r pct(n / nrow(remaining))` of its
 $N = `r big_math(nrow(remaining))`$ bookings, so samples from it behave
-nearly like samples from the hotel's bookings at large. For a random forest the variance also includes the
+nearly like samples from the hotel's bookings at large. For a random forest
+the variance also includes the
 algorithm's own randomness, the bootstrap samples and the variables drawn
 at each split, which a fit to the same sample would redraw.
 - The last term, $\text{MSE} - \text{Variance}$, estimates the squared bias
@@ -2369,53 +2470,98 @@ time grows quickly with $n$, and it gives a class, not a probability.
 
 ## Clustering
 
-### Old Faithful eruptions
+### Fiji earthquakes
 
-**Question.** The [K-means](../12-unsupervised/10-k-means-clustering.qmd)
-lecture asked whether Old Faithful's eruptions come in distinct kinds. Do
-K-means and hierarchical clustering, applied to the same eruptions, find
-the same kinds?
-
-**Data.** `datasets::faithful`: `r nrow(faithful)` eruptions, each with
-its duration (`eruptions`) and the waiting time to the next eruption
-(`waiting`), both in minutes. There is no response: no training and test
-data and no test error. The features are the standardized durations and
-waiting times, $x_{ij} = \left(v_{ij} - \bar v_j\right)/s_j$, with $v_{ij}$
-the recorded value; $K$ is the number of clusters.
+**Question.** The documentation of `datasets::quakes` notes two clear
+planes of seismic activity near Fiji. Do K-means and hierarchical
+clustering, applied to the longitude and depth of the earthquakes, find
+those groups, and do they agree on how many there are?
 
 ::: {.callout-note collapse="true"}
 ### Code
-```{r eruption-plots}
+```{r earthquakes}
 #| output: false
-# Standard deviations of the two explanatory variables.
-sds <- apply(faithful, 2, sd)
+# The chapter's seed again, so that the draws of this section do not
+# depend on the draws of the sections before it.
+set.seed(20261209)
 
-# Axes in minutes, one standard deviation of each drawn the same length.
-eruption_frame <- function() {
-  list(scale_x_continuous(breaks = seq(2, 5, by = 1),
-                          minor_breaks = seq(1.5, 5.5, by = 1)),
-       scale_y_continuous(breaks = seq(40, 100, by = 10),
-                          minor_breaks = seq(45, 95, by = 10)),
-       coord_fixed(ratio = sds[["eruptions"]] / sds[["waiting"]],
-                   xlim = c(1.4, 5.4), ylim = c(40, 98)),
-       labs(x = "Duration (minutes)", y = "Waiting time (minutes)"))
-}
-eruption_plot <- ggplot(faithful, aes(x = eruptions, y = waiting)) +
-  geom_point(alpha = 0.6) +
-  eruption_frame() +
-  labs(title = paste(nrow(faithful), "eruptions"))
+# A random 300 of the earthquakes, few enough for a legible dendrogram;
+# longitude and depth only.
+n_quakes <- 300
+quake_rows <- sample(nrow(datasets::quakes), n_quakes)
+earthquakes <- datasets::quakes[quake_rows, c("long", "depth")]
 ```
 :::
 
-```{r eruptions-figure}
+**Data.** `datasets::quakes` records `r big(nrow(datasets::quakes))`
+earthquakes of magnitude 4.0 or more in a region near Fiji since 1964, with
+the latitude, longitude, depth, magnitude and number of reporting
+stations of each. A random `r n_quakes` of them are used here, so that
+the dendrogram stays legible. The observations are **earthquakes**, and
+the two explanatory variables are the longitude (`long`, degrees east)
+and the depth (`depth`, km). There is no response: no training and test
+data and no test error. The features are the standardized longitudes and
+depths, $x_{ij} = \left(v_{ij} - \bar v_j\right)/s_j$, with $v_{ij}$ the
+recorded value and $\bar v_j$ and $s_j$ the mean and standard deviation of
+variable $j$; $K$ is the number of clusters (earlier in the course, $K$
+was the number of classes, and the number of neighbors in KNN).
+
+::: {.callout-note collapse="true"}
+### Code
+```{r earthquake-plots}
+#| output: false
+# Standard deviations of the two explanatory variables.
+sds <- apply(earthquakes, 2, sd)
+
+# Axes in degrees and km, depth increasing downward, one standard
+# deviation of each drawn the same length.
+quake_frame <- function() {
+  list(scale_x_continuous(breaks = seq(165, 190, by = 5),
+                          minor_breaks = seq(167.5, 187.5, by = 5)),
+       scale_y_reverse(breaks = seq(0, 600, by = 200),
+                       minor_breaks = seq(100, 700, by = 200)),
+       coord_fixed(ratio = sds[["long"]] / sds[["depth"]],
+                   xlim = c(164, 190), ylim = c(700, 0)),
+       labs(x = "Longitude (degrees east)", y = "Depth (km)"))
+}
+quake_plot <- ggplot(earthquakes, aes(x = long, y = depth)) +
+  geom_point(alpha = 0.6) +
+  quake_frame() +
+  labs(title = paste(nrow(earthquakes), "earthquakes"))
+
+# Thresholds for the prose and the checks: west of 175 degrees, and
+# deeper than 400 km or shallower than 250 km.
+west_cut <- 175
+deep_cut <- 400
+shallow_cut <- 250
+
+# The western earthquakes, and the eastern ones by depth.
+west <- earthquakes$long < west_cut
+east <- !west
+east_deep <- east & earthquakes$depth > deep_cut
+east_shallow <- east & earthquakes$depth < shallow_cut
+east_middle <- east & !east_deep & !east_shallow
+```
+:::
+
+```{r earthquakes-figure}
 #| echo: false
-#| fig-width: 5
+#| fig-width: 5.5
 #| fig-height: 4.2
-eruption_plot
+quake_plot
 ```
 
-Two groups are visible: short eruptions followed by short waits, and long
-eruptions followed by long waits, with few eruptions between.
+Two groups are clear: `r sum(west)` earthquakes west of `r west_cut`
+degrees, all but `r sum(west & earthquakes$depth > deep_cut)` of them
+shallower than `r deep_cut` km, and the `r sum(east)` eastern ones. The
+eastern earthquakes lie along a band, shallow in the east and deep near
+180 degrees, dense at both ends (`r sum(east_shallow)` shallower than
+`r shallow_cut` km and `r sum(east_deep)` deeper than `r deep_cut` km)
+with `r sum(east_middle)` between, so splitting them into a third group,
+shallow against deep, is a judgment. The standard deviation of the
+depth is `r fmt(sds[["depth"]], 0)` km and that of the longitude
+`r fmt(sds[["long"]], 1)` degrees, so on the recorded scales a difference
+in depth swamps any difference in longitude.
 
 ### K-means
 
@@ -2434,11 +2580,11 @@ cluster, so it cannot choose $K$ (the elbow is a judgment). Features are
 standardized unless their spreads are comparable.
 
 ```{r kmeans-fit}
-# Standardized features; K-means with K = 2 and 20 random starts.
-features <- scale(faithful)
+# Standardized features; K-means with K = 3 and 20 random starts.
+features <- scale(earthquakes)
 n_starts <- 20
-km_2 <- kmeans(features, centers = 2, nstart = n_starts)
-km_2$size
+km_3 <- kmeans(features, centers = 3, nstart = n_starts)
+km_3$size
 ```
 
 ### Hierarchical clustering
@@ -2454,24 +2600,26 @@ any $K$, and the clusterings for different $K$ are nested. The result
 depends on the dissimilarity, the scaling and the linkage.
 
 ```{r hclust-fit}
-# Complete linkage on Euclidean distances; cut into K = 2 clusters.
+# Complete linkage on Euclidean distances; cut into K = 3 clusters.
 hc_complete <- hclust(dist(features), method = "complete")
-table(cutree(hc_complete, k = 2))
+table(cutree(hc_complete, k = 3))
 ```
 
-The dendrogram of the complete-linkage tree, cut into 2 clusters:
+The dendrogram of the complete-linkage tree, cut into 3 clusters:
 
 ::: {.callout-note collapse="true"}
 ### Code
 ```{r dendrogram}
 #| output: false
-# Cluster colors and shapes, numbered by increasing mean duration.
+# Cluster colors, shapes and line types, numbered from west to east by
+# mean longitude.
 cluster_colors <- c("#E69F00", "#0072B2", "#009E73")
 cluster_shapes <- c(16, 17, 15)
+cluster_lines <- c("solid", "longdash", "dotdash")
 
-# Renumber clusters in order of increasing mean duration.
-by_duration <- function(cluster) {
-  means <- tapply(faithful$eruptions, cluster, mean)
+# Renumber clusters in order of increasing mean longitude.
+by_longitude <- function(cluster) {
+  means <- tapply(earthquakes$long, cluster, mean)
   match(cluster, as.integer(names(sort(means))))
 }
 
@@ -2480,7 +2628,7 @@ by_duration <- function(cluster) {
 dendrogram_segments <- function(hc, k) {
   n_leaves <- length(hc$order)
   leaf_x <- match(seq_len(n_leaves), hc$order)
-  cluster <- by_duration(cutree(hc, k = k))
+  cluster <- by_longitude(cutree(hc, k = k))
   node_x <- numeric(n_leaves - 1)
   members <- vector("list", n_leaves - 1)
 
@@ -2523,31 +2671,49 @@ cut_height <- function(hc, k) {
   (sorted[k - 1] + sorted[k]) / 2
 }
 
-segments <- dendrogram_segments(hc_complete, k = 2)
+segments <- dendrogram_segments(hc_complete, k = 3)
 dendrogram_plot <- ggplot(segments,
                           aes(x = x, xend = xend, y = y, yend = yend)) +
   geom_segment(data = filter(segments, is.na(cluster)), color = "grey30") +
   geom_segment(data = filter(segments, !is.na(cluster)),
                aes(color = factor(cluster), linetype = factor(cluster))) +
-  geom_hline(yintercept = cut_height(hc_complete, 2), linetype = "dashed",
+  geom_hline(yintercept = cut_height(hc_complete, 3), linetype = "dotted",
              color = "grey30") +
   scale_color_manual(values = cluster_colors) +
-  scale_linetype_manual(values = c("solid", "dashed")) +
+  scale_linetype_manual(values = cluster_lines) +
   scale_x_continuous(breaks = NULL, expand = expansion(add = 2)) +
   scale_y_continuous(breaks = seq(0, 5, by = 1),
                      minor_breaks = seq(0.5, 4.5, by = 1),
                      limits = c(0, 5),
                      expand = expansion(0)) +
-  labs(x = paste(nrow(faithful), "eruptions (leaves)"), y = "Height",
+  labs(x = paste(nrow(earthquakes), "earthquakes (leaves)"), y = "Height",
        color = "Cluster", linetype = "Cluster",
        title = "Complete linkage, standardized features",
-       caption = "Dashed line: the cut into 2 clusters.") +
+       caption = "Dotted line: the cut into 3 clusters.") +
   theme(legend.position = "inside",
-        legend.position.inside = c(0.99, 0.70),
+        legend.position.inside = c(0.99, 0.98),
         legend.justification = c(1, 1))
 
-# The two tallest fusions, for the prose.
-top_heights <- sort(hc_complete$height, decreasing = TRUE)[1:3]
+# The tallest fusions, for the prose, and the mean longitude and depth of
+# the clusters of the cuts into 2 and 3.
+top_heights <- sort(hc_complete$height, decreasing = TRUE)[1:2]
+cut_means <- function(k) {
+  cluster <- by_longitude(cutree(hc_complete, k = k))
+  earthquakes |>
+    mutate(cluster = cluster) |>
+    summarize(n = n(), long = mean(long), depth = mean(depth),
+              .by = cluster) |>
+    arrange(cluster)
+}
+complete_2 <- cut_means(2)
+complete_3 <- cut_means(3)
+
+# The prose says the last fusion joins the western cluster to the eastern
+# one, and the cut into 3 splits the eastern one by depth.
+stopifnot(complete_2$long[1] < west_cut,
+          complete_2$long[2] > west_cut,
+          complete_3$n[1] == complete_2$n[1],
+          complete_3$depth[2] > complete_3$depth[3])
 ```
 :::
 
@@ -2558,29 +2724,32 @@ top_heights <- sort(hc_complete$height, decreasing = TRUE)[1:3]
 dendrogram_plot
 ```
 
-The last fusion, at height `r fmt(top_heights[1])`, joins two clusters,
-each formed by fusions at heights of at most `r fmt(top_heights[2])`; the
-long vertical branches between those heights are why a cut there, into 2
-clusters, is the natural one. Below it the fusions come at heights close
-together.
+The last fusion, at height `r fmt(top_heights[1])`, joins a western
+cluster of `r complete_2$n[1]` earthquakes (mean longitude
+`r fmt(complete_2$long[1], 1)` degrees) to an eastern one of
+`r complete_2$n[2]` (`r fmt(complete_2$long[2], 1)` degrees). The fusion
+at `r fmt(top_heights[2])` joins the eastern cluster's two parts, a deep
+one (mean depth `r fmt(complete_3$depth[2], 0)` km) and a shallow one
+(`r fmt(complete_3$depth[3], 0)` km), so the cut at the dotted line, into
+3 clusters, separates them.
 
 ### Partitions
 
 Each tab shows the clusters of one method at $K = 2$ and $K = 3$: K-means
 (`r n_starts` random starts) and hierarchical clustering with complete,
-average and
-single linkage, each on the standardized features and each cut to the
-same $K$. Clusters are numbered in order of increasing mean duration.
+average and single linkage, each on the standardized features and each
+cut to the same $K$. Clusters are numbered from west to east by mean
+longitude.
 
 ::: {.callout-note collapse="true"}
 ### Code
 ```{r partitions}
 #| output: false
-# Clusterings at K = 2 and 3 of each method, renumbered by duration.
+# Clusterings at K = 2 and 3 of each method, renumbered west to east.
 linkages <- c(complete = "complete", average = "average",
               single = "single")
 hc_fits <- map(linkages, \(link) hclust(dist(features), method = link))
-km_3 <- kmeans(features, centers = 3, nstart = n_starts)
+km_2 <- kmeans(features, centers = 2, nstart = n_starts)
 clusterings <- list(
   `K-means` = list(`2` = km_2$cluster, `3` = km_3$cluster),
   `Complete linkage` = list(`2` = cutree(hc_fits$complete, 2),
@@ -2590,38 +2759,50 @@ clusterings <- list(
   `Single linkage` = list(`2` = cutree(hc_fits$single, 2),
                           `3` = cutree(hc_fits$single, 3))
 ) |>
-  map(\(by_k) map(by_k, by_duration))
+  map(\(by_k) map(by_k, by_longitude))
 
 # One plot per method, a facet per K.
 partition_plot <- function(method) {
   points <- map(c("2", "3"), \(k) {
-    mutate(faithful,
+    mutate(earthquakes,
            cluster = factor(clusterings[[method]][[k]]),
            K = paste("K =", k))
   }) |>
     bind_rows()
-  ggplot(points, aes(x = eruptions, y = waiting,
+  ggplot(points, aes(x = long, y = depth,
                      color = cluster, shape = cluster)) +
     geom_point(size = 1.4) +
     facet_wrap(~ K) +
-    eruption_frame() +
+    quake_frame() +
     scale_color_manual(values = cluster_colors) +
     scale_shape_manual(values = cluster_shapes) +
     labs(color = "Cluster", shape = "Cluster",
-         title = paste(nrow(faithful), "eruptions")) +
+         title = paste(nrow(earthquakes), "earthquakes")) +
     theme(legend.position = "right")
 }
 partition_plots <- map(names(clusterings), partition_plot)
 partition_plots <- do.call(patchwork::align_patches, partition_plots)
 
-# Cluster sizes at K = 3, for the prose. K-means keeps the short
-# eruptions together (its cluster 1 at K = 3 is within a few eruptions of
-# cluster 1 at K = 2) and splits the long ones; single linkage separates
-# one eruption.
+# Cluster sizes, and the mean depth of each K-means cluster at K = 3.
 sizes_2 <- map(clusterings, \(by_k) as.vector(table(by_k[["2"]])))
 sizes_3 <- map(clusterings, \(by_k) as.vector(table(by_k[["3"]])))
-stopifnot(abs(sizes_3[["K-means"]][1] - sizes_2[["K-means"]][1]) <= 3,
-          min(sizes_3[["Single linkage"]]) == 1)
+km_3_depth <- tapply(earthquakes$depth, clusterings$`K-means`[["3"]], mean)
+
+# The prose says: at K = 2 every method separates west from east; at
+# K = 3, K-means, complete and average linkage keep the western cluster
+# (within a few earthquakes) and split the eastern one by depth; single
+# linkage separates a few earthquakes.
+west_mean <- map(clusterings, \(by_k) {
+  tapply(earthquakes$long, by_k[["2"]], mean)
+})
+stopifnot(all(map_lgl(west_mean, \(m) {
+  m[1] < west_cut && m[2] > west_cut
+})))
+for (method in c("K-means", "Complete linkage", "Average linkage")) {
+  stopifnot(abs(sizes_3[[method]][1] - sizes_2[[method]][1]) <= 3)
+}
+stopifnot(km_3_depth[2] > km_3_depth[3],
+          min(sizes_3[["Single linkage"]]) <= 5)
 ```
 :::
 
@@ -2630,7 +2811,7 @@ stopifnot(abs(sizes_3[["K-means"]][1] - sizes_2[["K-means"]][1]) <= 3,
 ```{r partition-kmeans-figure}
 #| echo: false
 #| fig-width: 6.5
-#| fig-height: 4
+#| fig-height: 3.4
 partition_plots[[1]]
 ```
 
@@ -2638,7 +2819,7 @@ partition_plots[[1]]
 ```{r partition-complete-figure}
 #| echo: false
 #| fig-width: 6.5
-#| fig-height: 4
+#| fig-height: 3.4
 partition_plots[[2]]
 ```
 
@@ -2646,7 +2827,7 @@ partition_plots[[2]]
 ```{r partition-average-figure}
 #| echo: false
 #| fig-width: 6.5
-#| fig-height: 4
+#| fig-height: 3.4
 partition_plots[[3]]
 ```
 
@@ -2654,22 +2835,23 @@ partition_plots[[3]]
 ```{r partition-single-figure}
 #| echo: false
 #| fig-width: 6.5
-#| fig-height: 4
+#| fig-height: 3.4
 partition_plots[[4]]
 ```
 :::
 
-At $K = 2$ every method finds the short and the long eruptions. At
-$K = 3$ they differ, because the data hold no third group to find. K-means
-splits the long eruptions into two clusters, of
-`r and_list(sizes_3[["K-means"]][2:3])` eruptions. Complete and average
-linkage,
-whose 3 clusters must nest inside their 2, split one of their 2 clusters,
-with sizes `r and_list(sizes_3[["Complete linkage"]])` and
-`r and_list(sizes_3[["Average linkage"]])`. Single linkage separates
-`r min(sizes_3[["Single linkage"]])` eruption from the rest of its
-cluster: it fuses the closest pair at each step, so an eruption a little
-apart from its neighbors is the last to join.
+At $K = 2$ every method separates the western earthquakes from the
+eastern ones. At $K = 3$, K-means and complete and average linkage keep
+the western cluster and split the eastern one by depth: K-means into
+clusters of `r and_list(sizes_3[["K-means"]][2:3])` earthquakes, with
+mean depths `r fmt(km_3_depth[[2]], 0)` and `r fmt(km_3_depth[[3]], 0)`
+km. Complete and average linkage, whose 3 clusters must nest inside their
+2, split the eastern cluster in the same way: complete linkage gives sizes
+`r and_list(sizes_3[["Complete linkage"]])`, and average linkage
+`r and_list(sizes_3[["Average linkage"]])`. Single linkage instead
+separates `r min(sizes_3[["Single linkage"]])` earthquakes from the rest
+of their cluster: it fuses the closest pair at each step, so earthquakes a
+little apart from their neighbors are the last to join.
 
 ### Cluster count
 
@@ -2710,20 +2892,32 @@ height_plot <- tibble(K = k_values, height = fusion_heights) |>
        y = "Height of the fusion leaving K",
        title = "Complete linkage, standardized features")
 
-# The drop in WSS from each K to the next: largest from 1 to 2, and
-# smaller at each step after. The largest gap in fusion heights is
-# between K = 1 and K = 2.
+# The drop in WSS from each K to the next: the first two drops are large
+# and every later one is small (an elbow at K = 3). height_gap[k] is the
+# gap between the fusions leaving k and k + 1 clusters; a cut inside it
+# gives k + 1 clusters. The largest gap gives 2 clusters, the next
+# largest 4, and the gap that gives 3 is smaller than both.
 wss_drop <- -diff(km_wss)
 height_gap <- -diff(fusion_heights)
-stopifnot(!is.unsorted(rev(wss_drop)),
-          which.max(height_gap) == 1)
+gap_order <- order(height_gap, decreasing = TRUE)
+stopifnot(min(wss_drop[1:2]) > 5 * max(wss_drop[-(1:2)]),
+          gap_order[1] == 1,
+          gap_order[2] == 3,
+          height_gap[2] < height_gap[3])
+
+# The same gaps for complete linkage on all the earthquakes, standardized:
+# there the largest gap gives 3 clusters.
+all_quakes <- scale(datasets::quakes[, c("long", "depth")])
+hc_all <- hclust(dist(all_quakes), method = "complete")
+all_heights <- sort(hc_all$height, decreasing = TRUE)[1:4]
+all_gap <- -diff(all_heights)
+stopifnot(which.max(all_gap) == 2)
 ```
 :::
 
 The tabs show the evidence each method gives about $K$: the WSS of K-means
 for $K = `r min(k_values)`, \ldots, `r max(k_values)`$, and the height of
-the fusion that leaves $K$
-clusters in the complete-linkage tree.
+the fusion that leaves $K$ clusters in the complete-linkage tree.
 
 ::: {.panel-tabset}
 #### K-means
@@ -2744,19 +2938,26 @@ height_plot
 :::
 
 The WSS falls by `r fmt(wss_drop[1], 0)` from $K = 1$ to $K = 2$ and by
-`r fmt(wss_drop[2], 0)` from 2 to 3, then by less at each step: an elbow
-at $K = 2$. The fusion heights fall from `r fmt(fusion_heights[1])` to
-`r fmt(fusion_heights[2])` between $K = 1$ and $K = 2$, the largest gap.
-Both point to 2 clusters, and both are judgments: neither criterion has a
-minimum to choose.
+`r fmt(wss_drop[2], 0)` from 2 to 3, then by at most
+`r fmt(max(wss_drop[-(1:2)]), 0)` at each later step: an elbow at
+$K = 3$. A cut between the fusions that leave $K$ and $K + 1$ clusters
+gives $K + 1$ clusters. The largest gap in the fusion heights,
+`r fmt(height_gap[1])`, between $K = 1$ and $K = 2$, favors 2 clusters;
+the next largest, `r fmt(height_gap[3])`, between $K = 3$ and $K = 4$,
+favors 4; the gap that gives 3 clusters is only `r fmt(height_gap[2])`.
+The elbow points to 3 and the fusion heights to 2 or 4, and both are
+judgments: neither has a minimum to choose. The disagreement is a feature
+of this sample: on all `r big(nrow(datasets::quakes))` earthquakes the
+complete-linkage gaps are `r fmt(all_gap[1])`, `r fmt(all_gap[2])` and
+`r fmt(all_gap[3])`, and the largest favors 3 clusters.
 
 ### Agreement
 
 The table compares each clustering with K-means at the same $K$: the
-number of eruptions placed alike, after matching the cluster numbers in
-the way that places the most eruptions alike, and the WSS of each
+number of earthquakes placed alike, after matching the cluster numbers in
+the way that places the most earthquakes alike, and the WSS of each
 clustering on the standardized features. The last row is complete
-linkage on the recorded minutes, not standardized.
+linkage on the recorded degrees and km, not standardized.
 
 ::: {.callout-note collapse="true"}
 ### Code
@@ -2790,12 +2991,13 @@ wss_of <- function(cluster) {
   sum(map_dbl(centered, \(rows) sum(rows^2)))
 }
 
-# Complete linkage on the recorded minutes.
-hc_raw <- hclust(dist(faithful), method = "complete")
-raw_clusters <- list(`2` = by_duration(cutree(hc_raw, 2)),
-                     `3` = by_duration(cutree(hc_raw, 3)))
+# Complete linkage on the recorded degrees and km.
+hc_raw <- hclust(dist(earthquakes), method = "complete")
+raw_clusters <- list(`2` = by_longitude(cutree(hc_raw, 2)),
+                     `3` = by_longitude(cutree(hc_raw, 3)))
 all_clusterings <- c(clusterings,
-                     list(`Complete linkage, minutes` = raw_clusters))
+                     list(`Complete linkage, recorded units` =
+                            raw_clusters))
 
 agreement_rows <- imap(all_clusterings, \(by_k, method) {
   tibble(Method = method,
@@ -2811,14 +3013,26 @@ agreement_table <- agreement_rows |>
                              "WSS, K = 2", "WSS, K = 3"),
                align = "lrrrr")
 
-# K-means has the smallest WSS at each K, the standardized hierarchical
-# clusterings agree with it on all but a few eruptions at K = 2, and
-# agreement is lower at K = 3, as the prose says.
+# K-means has the smallest WSS at each K; the standardized hierarchical
+# clusterings agree with it on all but a few earthquakes at K = 2, and
+# less at K = 3, least for single linkage, as the prose says.
+alike_2_hc <- agreement_rows$alike_2[2:4]
+alike_3_hc <- agreement_rows$alike_3[2:4]
 stopifnot(agreement_rows$wss_2[1] <= min(agreement_rows$wss_2) + 1e-9,
           agreement_rows$wss_3[1] <= min(agreement_rows$wss_3) + 1e-9,
-          all(agreement_rows$alike_2[2:4] >= nrow(faithful) - 3),
-          all(agreement_rows$alike_3[2:4] < agreement_rows$alike_2[2:4]))
-raw_row <- filter(agreement_rows, Method == "Complete linkage, minutes")
+          all(alike_2_hc >= nrow(earthquakes) - 10),
+          all(alike_3_hc < alike_2_hc),
+          which.min(alike_3_hc) == 3)
+raw_row <- filter(agreement_rows,
+                  Method == "Complete linkage, recorded units")
+
+# The recorded-units clusters at K = 3 are depth bands: their depth ranges
+# do not overlap, and each spans most of the longitudes.
+raw_depths <- earthquakes |>
+  mutate(cluster = raw_clusters[["3"]]) |>
+  summarize(low = min(depth), high = max(depth), .by = cluster) |>
+  arrange(low)
+stopifnot(all(head(raw_depths$high, -1) < tail(raw_depths$low, -1)))
 ```
 :::
 
@@ -2828,15 +3042,23 @@ agreement_table
 ```
 
 At $K = 2$ the hierarchical clusterings on standardized features place
-all but at most `r nrow(faithful) - min(agreement_rows$alike_2[2:4])` of
-the `r nrow(faithful)` eruptions as K-means does. At $K = 3$ the agreement
-falls, and K-means has the smallest WSS, as expected: it seeks the
-minimum WSS for the given $K$, here from `r n_starts` random starts, while
-a cut tree is built one greedy fusion at a time and must nest. Without
-standardization, complete linkage places
-`r nrow(faithful) - raw_row$alike_2` eruptions differently from K-means
-even at $K = 2$: in minutes, the waiting time's larger spread dominates
-the distances.
+all but at most `r nrow(earthquakes) - min(alike_2_hc)` of the
+`r nrow(earthquakes)` earthquakes as K-means does. At $K = 3$ the
+agreement falls, to `r min(alike_3_hc)` for single linkage, and K-means
+has the smallest WSS, as expected: it seeks the minimum WSS for the given
+$K$, here from `r n_starts` random starts, while a cut tree is built one
+greedy fusion at a time and must nest.
+
+Without standardization, complete linkage places
+`r nrow(earthquakes) - raw_row$alike_2` earthquakes differently from
+K-means even at $K = 2$. In degrees and km, the depth's standard
+deviation of `r fmt(sds[["depth"]], 0)` against the longitude's
+`r fmt(sds[["long"]], 1)` makes the distances almost entirely differences
+in depth: its 3 clusters are depth bands, from
+`r fmt(raw_depths$low[1], 0)` to `r fmt(raw_depths$high[1], 0)` km,
+`r fmt(raw_depths$low[2], 0)` to `r fmt(raw_depths$high[2], 0)` km and
+`r fmt(raw_depths$low[3], 0)` to `r fmt(raw_depths$high[3], 0)` km, and
+the western earthquakes are never a cluster of their own.
 
 ## Conclusion
 
@@ -2879,8 +3101,10 @@ K-means finds one partition for a $K$ chosen in advance, as a local
 optimum of the within-cluster sum of squares, and needs many random
 starts. Hierarchical clustering builds one nested tree from which every
 $K$ is read, and its clusters depend on the linkage. Neither has a
-response or a test error, both depend on the scaling of the features, and
-neither chooses $K$ by itself.
+response or a test error, both depend on the scaling of the features (a
+variable recorded on a larger scale dominates the distances unless the
+features are standardized), and neither chooses $K$ by itself: the WSS
+elbow and the fusion heights can point to different $K$.
 
 For the final, the review's comparisons are the questions to be able to
 answer about any of these methods: what it fits, which tuning parameters
